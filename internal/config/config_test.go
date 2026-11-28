@@ -30,14 +30,14 @@ func writeFile(t *testing.T, body string) string {
 func TestDefaultsWhenFileMissing(t *testing.T) {
 	c, warns, err := Load(filepath.Join(t.TempDir(), "nope.toml"))
 	require(t, err == nil && len(warns) == 0, err, warns)
-	require(t, c.Version == 1 && c.Effort == "med" && c.Context == 8192 && c.Render == "rich", c)
+	require(t, c.Version == 1 && c.Effort == "med" && c.Context == 0 && c.Render == "rich", c)
 	require(t, c.Memory.Enabled && c.Memory.Reflect && c.Memory.MaxTokens == 1500, c.Memory)
 }
 
 func TestFileOverridesDefaults(t *testing.T) {
 	c, _, err := Load(writeFile(t, "version = 1\neffort = \"low\"\n[memory]\nreflect = false\n"))
 	require(t, err == nil, err)
-	require(t, c.Effort == "low" && !c.Memory.Reflect && c.Memory.Enabled && c.Context == 8192, c)
+	require(t, c.Effort == "low" && !c.Memory.Reflect && c.Memory.Enabled && c.Context == 0, c)
 }
 
 func TestUnknownKeyWarns(t *testing.T) {

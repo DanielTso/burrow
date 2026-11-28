@@ -48,3 +48,26 @@ func TestHTTP400ContextExceeded(t *testing.T) {
 	})
 	require(t, errors.Is(err, ErrContextExceeded), err)
 }
+
+func TestContextSizeDiscovery(t *testing.T) {
+	for body, want := range map[string]int{
+		`[{"Model":"ai/qwen3","Config":{"context-size":32768}}]`: 32768,
+		`[]`:              0,
+		`[{"Config":{}}]`: 0,
+		"404":             0,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != "/engines/_configure" || r.URL.Query().Get("model") != "ai/qwen3" {
+				t.Errorf("unexpected %s %s", r.Method, r.URL)
+			}
+			if body == "404" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Write([]byte(body))
+		}))
+		n, err := New(srv.URL).ContextSize(context.Background(), "ai/qwen3")
+		srv.Close()
+		require(t, err == nil && n == want, body, n, err)
+	}
+}

@@ -102,9 +102,8 @@ func cmdModel(ctx context.Context, a *App, args string) error {
 	if err != nil {
 		return err
 	}
-	caps := a.capsFor(m)
+	caps := a.useModel(ctx, m, a.Sess.Effort)
 	a.Sess.SwitchModel(m.ID, caps)
-	a.configureOrWarn(ctx, m.ID, caps, a.Sess.Effort)
 	a.okln("switched to " + m.ID + " · " + chat.Describe(a.Sess.Effort, caps))
 	return nil
 }
@@ -206,10 +205,13 @@ func cmdEffort(ctx context.Context, a *App, args string) error {
 		return err
 	}
 	a.Sess.Effort = e
-	if b, ok := chat.BudgetFor(e); ok && a.Sess.Caps.Thinking {
-		a.dimln(fmt.Sprintf("reloading %s with thinking budget %d…", a.Sess.Model, b))
-		if err := a.configure(ctx, a.Sess.Model, a.Sess.Caps, e, true); err != nil {
+	if _, ok := chat.BudgetFor(e); ok && a.Sess.Caps.Thinking {
+		applied, err := a.applyEffort(ctx, e)
+		if err != nil {
 			return fmt.Errorf("%w — effort is %s, but the model keeps its old thinking budget", err, e)
+		}
+		if !applied {
+			a.dimln("kept the model's current thinking budget")
 		}
 	}
 	a.okln("effort " + string(e) + " · " + chat.Describe(e, a.Sess.Caps))
@@ -273,14 +275,13 @@ func cmdResume(ctx context.Context, a *App, args string) error {
 	if err != nil { // model gone: keep the current one
 		m, _ = a.resolveModel(a.Sess.Model)
 	}
-	caps := a.capsFor(m)
+	caps := a.useModel(ctx, m, a.Sess.Effort)
 	s, err := chat.Resume(a.Store, a.Chat, sess.ID, caps, a.Sess.Effort, a.memoryText())
 	if err != nil {
 		return err
 	}
 	s.SwitchModel(m.ID, caps)
 	a.Sess = s
-	a.configureOrWarn(ctx, m.ID, caps, s.Effort)
 	a.okln(fmt.Sprintf("resumed %s · %d messages", sess.ID, len(s.History)))
 	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -74,15 +75,47 @@ func (p *fakePickers) Confirm(string) (bool, error)         { return p.confirm, 
 func (p *fakePickers) EditLine(_, s string) (string, error) { return p.edit, nil }
 
 // dmrServer records _configure bodies and serves the real model list.
-func dmrServer(t *testing.T, configured *[]string) *httptest.Server {
+// fakeRunner is a fake Model Runner: it lists models, reports a stored
+// context size on GET _configure, and records POST _configure bodies.
+type fakeRunner struct {
+	mu        sync.Mutex
+	ctxSize   int  // what GET _configure reports (0: an empty list)
+	getStatus int  // non-zero: GET _configure answers with this status
+	busy      bool // POST _configure answers 409 until an unload
+	posts     []string
+	unloads   int
+}
+
+func (f *fakeRunner) server(t *testing.T) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
 		switch r.URL.Path {
 		case "/engines/v1/models":
 			io.WriteString(w, `{"data":[{"id":"ai/qwen3:4b","dmr":{"parameters":"4.02 B","size":"2.3 GiB"}},{"id":"ai/smollm2","dmr":{"parameters":"361.82 M","size":"256.35 MiB"}},{"id":"ai/mistral:latest","dmr":{"parameters":"7.25 B","size":"4.07 GiB"}}]}`)
 		case "/engines/_configure":
+			if r.Method == http.MethodGet {
+				switch {
+				case f.getStatus != 0:
+					w.WriteHeader(f.getStatus)
+				case f.ctxSize > 0:
+					fmt.Fprintf(w, `[{"Model":%q,"Config":{"context-size":%d}}]`, r.URL.Query().Get("model"), f.ctxSize)
+				default:
+					io.WriteString(w, `[]`)
+				}
+				return
+			}
 			b, _ := io.ReadAll(r.Body)
-			*configured = append(*configured, string(b))
+			f.posts = append(f.posts, string(b))
+			if f.busy {
+				http.Error(w, "runner already active", http.StatusConflict)
+				return
+			}
 			w.WriteHeader(http.StatusAccepted)
+		case "/engines/unload":
+			f.unloads++
+			f.busy = false
+			io.WriteString(w, `{"unloaded_runners":1}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -91,18 +124,34 @@ func dmrServer(t *testing.T, configured *[]string) *httptest.Server {
 	return srv
 }
 
+func (f *fakeRunner) postList() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.posts...)
+}
+
 func newApp(t *testing.T, fc *fakeChat, model string) (*App, *bytes.Buffer, *[]string) {
 	t.Helper()
-	var configured []string
-	srv := dmrServer(t, &configured)
+	f := &fakeRunner{}
+	a, out := newAppWith(t, fc, model, f, nil)
+	return a, out, &f.posts
+}
+
+// newAppWith starts a session against runner f; cfg, if set, edits the config first.
+func newAppWith(t *testing.T, fc *fakeChat, model string, f *fakeRunner, cfg func(*config.Config)) (*App, *bytes.Buffer) {
+	t.Helper()
+	srv := f.server(t)
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "b.db"))
 	require(t, err == nil, err)
 	t.Cleanup(func() { st.Close() })
 	var out bytes.Buffer
-	cfg := config.Default()
+	c := config.Default()
+	if cfg != nil {
+		cfg(&c)
+	}
 	a := &App{
-		Cfg:     cfg,
+		Cfg:     c,
 		Paths:   config.Paths{DB: filepath.Join(dir, "b.db"), MemoryFile: filepath.Join(dir, "memory", "USER.md"), ExportDir: filepath.Join(dir, "exports"), HistoryFile: filepath.Join(dir, "history")},
 		DMR:     dmr.New(srv.URL),
 		Store:   st,
@@ -114,7 +163,7 @@ func newApp(t *testing.T, fc *fakeChat, model string) (*App, *bytes.Buffer, *[]s
 	}
 	require(t, a.RefreshModels(context.Background()) == nil)
 	require(t, a.StartSession(context.Background(), model, false) == nil)
-	return a, &out, &configured
+	return a, &out
 }
 
 func TestDispatchPrefixUnique(t *testing.T) {
@@ -146,19 +195,21 @@ func TestUnknownCommand(t *testing.T) {
 }
 
 func TestModelSwitchConfiguresContextOnce(t *testing.T) {
-	a, _, configured := newApp(t, &fakeChat{replies: []string{"hi"}}, "ai/smollm2")
-	n := len(*configured)
+	f := &fakeRunner{} // runner has nothing stored, config asks for 8192
+	a, _ := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/smollm2", f, func(c *config.Config) { c.Context = 8192 })
 	Dispatch(context.Background(), a, "/model ai/mistral")
 	Dispatch(context.Background(), a, "/model ai/smollm2")
 	Dispatch(context.Background(), a, "/model ai/mistral")
-	require(t, len(*configured) == n+1 && strings.Contains((*configured)[n], `"context-size":8192`), *configured)
+	p := f.postList()
+	require(t, len(p) == 2 && strings.Contains(p[1], `"context-size":8192`) && strings.Contains(p[1], "mistral"), p)
 }
 
 func TestEffortCommandConfiguresBudget(t *testing.T) {
-	a, out, configured := newApp(t, &fakeChat{replies: []string{"hi"}}, "ai/qwen3:4b")
+	f := &fakeRunner{ctxSize: 32768}
+	a, out := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/qwen3:4b", f, nil)
 	_, _, err := Dispatch(context.Background(), a, "/effort low")
 	require(t, err == nil && a.Sess.Effort == chat.Low, err)
-	last := (*configured)[len(*configured)-1]
+	last := f.postList()[len(f.postList())-1]
 	var body map[string]any
 	json.Unmarshal([]byte(last), &body)
 	require(t, strings.Contains(last, `"reasoning-budget":512`), last)

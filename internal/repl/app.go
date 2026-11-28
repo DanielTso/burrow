@@ -55,7 +55,8 @@ type App struct {
 	Models        []dmr.Model
 	LastReasoning string
 	ThinkAlways   bool
-	configured    map[string]bool
+	configured    map[string]bool // explicit context applied this run
+	discovered    map[string]int  // context size Model Runner reported
 }
 
 func (a *App) printf(format string, args ...any) { fmt.Fprintf(a.Term.Out, format, args...) }
@@ -90,41 +91,85 @@ func (a *App) capsFor(m dmr.Model) chat.Caps {
 	return chat.CapsFor(m, a.Cfg.Models, a.Cfg.Context)
 }
 
-// configure applies context size (and the thinking budget for thinking
-// models) the first time a model is used, or when force is set. DMR refuses
-// to reconfigure a loaded model, so on that answer the model is unloaded
-// and the request retried; it reloads with the new settings on next use.
-func (a *App) configure(ctx context.Context, model string, caps chat.Caps, eff chat.Effort, force bool) error {
-	if a.configured == nil {
-		a.configured = map[string]bool{}
+// fallbackContext is used when neither the config nor Model Runner says.
+const fallbackContext = 8192
+
+// useModel works out a model's caps for a session. The context window is
+// the user's (config) when set, else what Model Runner has stored, else 8k.
+// burrow configures Model Runner only to apply an explicit context that
+// differs, and never unloads a model another app may be using.
+func (a *App) useModel(ctx context.Context, m dmr.Model, eff chat.Effort) chat.Caps {
+	caps := a.capsFor(m)
+	if a.discovered == nil {
+		a.discovered, a.configured = map[string]int{}, map[string]bool{}
 	}
-	if a.configured[model] && !force {
-		return nil
+	found, ok := a.discovered[m.ID]
+	if !ok {
+		found, _ = a.DMR.ContextSize(ctx, m.ID) // no answer: fall back quietly
+		a.discovered[m.ID] = found
 	}
-	req := dmr.ConfigureRequest{Model: model, ContextSize: caps.Context}
+	if !caps.ContextExplicit {
+		caps.Context = found
+		if caps.Context <= 0 {
+			caps.Context = fallbackContext
+		}
+		return caps
+	}
+	if found == caps.Context || a.configured[m.ID] {
+		return caps
+	}
+	a.configured[m.ID] = true
+	err := a.DMR.Configure(ctx, a.configureRequest(m.ID, caps.Context, caps, eff))
+	switch {
+	case errors.Is(err, dmr.ErrRunnerActive):
+		a.warnln(shortName(m.ID) + " is busy (another app is using it) — burrow will use its current settings")
+		if found > 0 {
+			caps.Context = found
+		}
+	case err != nil:
+		a.warnln(fmt.Sprintf("couldn't configure %s: %v", m.ID, err))
+	default:
+		a.discovered[m.ID] = caps.Context
+	}
+	return caps
+}
+
+// configureRequest builds a full configuration: Model Runner replaces the
+// stored one, so the context size is always sent along with the budget.
+func (a *App) configureRequest(model string, window int, caps chat.Caps, eff chat.Effort) dmr.ConfigureRequest {
+	req := dmr.ConfigureRequest{Model: model, ContextSize: window}
 	if caps.Thinking {
 		if b, ok := chat.BudgetFor(eff); ok {
 			req.Llamacpp = &dmr.LlamacppOpts{ReasoningBudget: &b}
 		}
 	}
+	return req
+}
+
+// applyEffort sets a thinking model's budget. It is the one place burrow
+// reloads a model on purpose, so it unloads on 409 and retries.
+func (a *App) applyEffort(ctx context.Context, eff chat.Effort) (bool, error) {
+	s := a.Sess
+	window := s.Caps.Context
+	if !s.Caps.ContextExplicit && a.discovered[s.Model] <= 0 {
+		ok, err := a.Pickers.Confirm(fmt.Sprintf("this reloads %s at %dk context; continue?", shortName(s.Model), window/1024))
+		if err != nil || !ok {
+			return false, err
+		}
+	}
+	a.dimln("reloading " + shortName(s.Model) + " to apply effort…")
+	req := a.configureRequest(s.Model, window, s.Caps, eff)
 	err := a.DMR.Configure(ctx, req)
 	if errors.Is(err, dmr.ErrRunnerActive) {
-		if err = a.DMR.Unload(ctx, model); err == nil {
+		if err = a.DMR.Unload(ctx, s.Model); err == nil {
 			err = a.DMR.Configure(ctx, req)
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("couldn't configure %s: %w", model, err)
+		return false, fmt.Errorf("couldn't configure %s: %w", s.Model, err)
 	}
-	a.configured[model] = true
-	return nil
-}
-
-// configureOrWarn is configure for callers that can carry on without it.
-func (a *App) configureOrWarn(ctx context.Context, model string, caps chat.Caps, eff chat.Effort) {
-	if err := a.configure(ctx, model, caps, eff, false); err != nil {
-		a.warnln(err.Error())
-	}
+	a.discovered[s.Model] = window
+	return true, nil
 }
 
 func (a *App) memoryText() string {
@@ -155,7 +200,7 @@ func (a *App) StartSession(ctx context.Context, model string, incognito bool) er
 	if a.Sess != nil {
 		eff = a.Sess.Effort
 	}
-	caps := a.capsFor(m)
+	caps := a.useModel(ctx, m, eff)
 	mem := ""
 	if !incognito {
 		mem = a.memoryText()
@@ -165,7 +210,6 @@ func (a *App) StartSession(ctx context.Context, model string, incognito bool) er
 		return err
 	}
 	a.Sess = s
-	a.configureOrWarn(ctx, m.ID, caps, eff)
 	return nil
 }
 

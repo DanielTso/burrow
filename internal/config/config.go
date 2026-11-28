@@ -19,8 +19,8 @@ type Config struct {
 	URL     string                   `toml:"url"`
 	Model   string                   `toml:"model"`
 	Effort  string                   `toml:"effort"`
-	Context int                      `toml:"context"`
-	Render  string                   `toml:"render"` // "rich" or "plain"
+	Context int                      `toml:"context"` // 0: use Model Runner's setting
+	Render  string                   `toml:"render"`  // "rich" or "plain"
 	Memory  MemoryConfig             `toml:"memory"`
 	Export  ExportConfig             `toml:"export"`
 	Models  map[string]ModelOverride `toml:"models"`
@@ -49,7 +49,6 @@ func Default() Config {
 	return Config{
 		Version: 1,
 		Effort:  "med",
-		Context: 8192,
 		Render:  "rich",
 		Memory:  MemoryConfig{Enabled: true, Reflect: true, MaxTokens: 1500},
 		Models:  map[string]ModelOverride{},

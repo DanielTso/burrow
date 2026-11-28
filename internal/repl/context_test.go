@@ -1,0 +1,75 @@
+package repl
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"burrow/internal/config"
+)
+
+func TestStartDoesNotOverrideRunnerContext(t *testing.T) {
+	f := &fakeRunner{ctxSize: 32768}
+	a, _ := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/smollm2", f, nil)
+	require(t, len(f.postList()) == 0, f.postList())
+	require(t, a.Sess.Caps.Context == 32768, a.Sess.Caps.Context)
+}
+
+func TestStartConfiguresExplicitContext(t *testing.T) {
+	f := &fakeRunner{ctxSize: 32768}
+	a, _ := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/smollm2", f, func(c *config.Config) { c.Context = 16384 })
+	p := f.postList()
+	require(t, len(p) == 1 && strings.Contains(p[0], `"context-size":16384`), p)
+	require(t, a.Sess.Caps.Context == 16384, a.Sess.Caps.Context)
+}
+
+func TestStartExplicitContextAlreadySetNoPost(t *testing.T) {
+	f := &fakeRunner{ctxSize: 16384}
+	newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/smollm2", f, func(c *config.Config) { c.Context = 16384 })
+	require(t, len(f.postList()) == 0, f.postList())
+}
+
+func TestEffortKeepsDiscoveredContext(t *testing.T) {
+	f := &fakeRunner{ctxSize: 32768}
+	a, _ := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/qwen3:4b", f, nil)
+	_, _, err := Dispatch(context.Background(), a, "/effort low")
+	p := f.postList()
+	require(t, err == nil && len(p) == 1, err, p)
+	require(t, strings.Contains(p[0], `"context-size":32768`) && strings.Contains(p[0], `"reasoning-budget":512`), p[0])
+}
+
+func TestEffortAsksBeforeReloadAt8k(t *testing.T) {
+	f := &fakeRunner{}
+	a, _ := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/qwen3:4b", f, nil)
+	_, _, err := Dispatch(context.Background(), a, "/effort low") // fakePickers.confirm is false
+	require(t, err == nil && len(f.postList()) == 0, err, f.postList())
+	a.Pickers.(*fakePickers).confirm = true
+	_, _, err = Dispatch(context.Background(), a, "/effort high")
+	p := f.postList()
+	require(t, err == nil && len(p) == 1 && strings.Contains(p[0], `"context-size":8192`), err, p)
+}
+
+func TestStartBusyDoesNotUnload(t *testing.T) {
+	f := &fakeRunner{ctxSize: 32768, busy: true}
+	_, out := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/smollm2", f, func(c *config.Config) { c.Context = 16384 })
+	require(t, f.unloads == 0, f.unloads)
+	require(t, strings.Contains(out.String(), "smollm2 is busy (another app is using it) — burrow will use its current settings"), out.String())
+}
+
+func TestEffortBusyAnnouncesReload(t *testing.T) {
+	f := &fakeRunner{ctxSize: 32768}
+	a, out := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/qwen3:4b", f, nil)
+	f.mu.Lock()
+	f.busy = true
+	f.mu.Unlock()
+	_, _, err := Dispatch(context.Background(), a, "/effort low")
+	require(t, err == nil && f.unloads == 1 && len(f.postList()) == 2, err, f.unloads, f.postList())
+	require(t, strings.Contains(out.String(), "reloading qwen3:4b to apply effort…"), out.String())
+}
+
+func TestDiscoveryMissingIsQuiet(t *testing.T) {
+	f := &fakeRunner{getStatus: 404}
+	a, out := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/smollm2", f, nil)
+	require(t, out.Len() == 0 && a.Sess.Caps.Context == 8192, out.String(), a.Sess.Caps.Context)
+	require(t, len(f.postList()) == 0, f.postList())
+}

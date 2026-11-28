@@ -65,6 +65,7 @@ func TestEffortReloadsWhenRunnerActive(t *testing.T) {
 	a, out, _ := newApp(t, &fakeChat{replies: []string{"hi"}}, "ai/qwen3:4b")
 	b := &busyDMR{loaded: true}
 	a.DMR = dmr.New(b.server(t).URL)
+	a.Pickers.(*fakePickers).confirm = true // nothing discovered: burrow asks before reloading at 8k
 	_, _, err := Dispatch(context.Background(), a, "/effort low")
 	require(t, err == nil && b.unloads == 1 && b.configOK == 1, err, b.unloads, b.configOK, out.String())
 	require(t, strings.Contains(out.String(), "effort low"), out.String())
@@ -77,6 +78,7 @@ func TestEffortReportsConfigureFailure(t *testing.T) {
 	var errb bytes.Buffer
 	a.Err = &errb
 	a.DMR = dmr.New((&busyDMR{failAll: true}).server(t).URL)
+	a.Pickers.(*fakePickers).confirm = true
 	_, _, err := Dispatch(context.Background(), a, "/effort low")
 	require(t, err != nil && strings.Contains(err.Error(), "boom"), err)
 	require(t, !strings.Contains(out.String(), "✓"), out.String())
@@ -87,6 +89,7 @@ func TestDiagnosticsGoToErrWriter(t *testing.T) {
 	var errb bytes.Buffer
 	a.Err = &errb
 	a.DMR = dmr.New((&busyDMR{failAll: true}).server(t).URL)
+	a.Cfg.Context = 4096 // explicit, so burrow configures (and that fails)
 	require(t, a.StartSession(context.Background(), "ai/qwen3:4b", false) == nil)
 	require(t, strings.Contains(errb.String(), "couldn't configure") && !strings.Contains(out.String(), "couldn't configure"), errb.String(), out.String())
 }

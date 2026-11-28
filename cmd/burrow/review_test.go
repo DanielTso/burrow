@@ -96,8 +96,16 @@ func TestOneShotDiagnosticsOnStderr(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	home := t.TempDir() // an explicit context makes burrow configure, which fails here
+	os.WriteFile(filepath.Join(home, "config.toml"), []byte("context = 4096\n"), 0o644)
+	e := func(k string) string {
+		if k == "BURROW_HOME" {
+			return home
+		}
+		return ""
+	}
 	var out, errb bytes.Buffer
-	code := run([]string{"-p", "hi", "-m", "ai/smollm2", "--url", srv.URL}, strings.NewReader(""), &out, &errb, env(t))
+	code := run([]string{"-p", "hi", "-m", "ai/smollm2", "--url", srv.URL}, strings.NewReader(""), &out, &errb, e)
 	require(t, code == 0 && out.String() == "Hello\n" && strings.Contains(errb.String(), "couldn't configure"), code, out.String(), errb.String())
 }
 

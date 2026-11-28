@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -130,6 +131,27 @@ func (c *Client) Configure(ctx context.Context, r ConfigureRequest) error {
 	}
 	resp.Body.Close()
 	return nil
+}
+
+// ContextSize is the context window Model Runner has stored for model, or
+// 0 when it has none (an empty answer, no context-size, or no such endpoint).
+func (c *Client) ContextSize(ctx context.Context, model string) (int, error) {
+	resp, err := c.do(ctx, http.MethodGet, "/engines/_configure?model="+url.QueryEscape(model), nil, "")
+	if err != nil {
+		if strings.Contains(err.Error(), "(HTTP 404)") {
+			return 0, nil
+		}
+		return 0, err
+	}
+	defer resp.Body.Close()
+	var list []struct {
+		Config map[string]any `json:"Config"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil || len(list) == 0 {
+		return 0, nil
+	}
+	n, _ := list[0].Config["context-size"].(float64)
+	return int(n), nil
 }
 
 // Unload stops a loaded model so a new configuration can apply on next use.

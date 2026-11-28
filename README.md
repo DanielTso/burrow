@@ -72,7 +72,7 @@ If `BURROW_HOME` is set, all of these live under it. Example `config.toml`:
 version = 1
 model = "ai/qwen3:4b"      # skip the picker
 effort = "med"
-context = 8192             # context window burrow asks Model Runner for
+# context = 16384           # optional; see below
 render = "rich"            # or "plain"
 
 [memory]
@@ -83,6 +83,8 @@ reflect_model = ""         # e.g. "ai/qwen3:8B"
 [models."ai/mistral"]      # correct burrow's guesses about a model (no tag = every tag)
 context = 16384
 ```
+
+**Context window.** By default burrow uses whatever context size Model Runner already has for the model (`docker model configure show <model>`), or 8192 if it has none, and changes nothing. Set `context` (for all models, or per model under `[models."…"]`) only to make burrow apply a size. If another app is using the model, burrow leaves it as it is and tells you. `/effort` on a thinking model reloads it with the same context size.
 
 Keys are never renamed. Unknown keys get a warning, not an error. Burrow finds Model Runner automatically (`localhost:12434`, then `model-runner.docker.internal:12434`, then `172.17.0.1:12434`); override it with `--url` or `BURROW_DMR_URL`.
 
