@@ -14,7 +14,7 @@ import (
 	"burrow/internal/store"
 )
 
-// shortName drops the "ai/"-style namespace: "ai/qwen3:4B" -> "qwen3:4B".
+// shortName drops the "ai/"-style namespace: "ai/qwen3:4b" -> "qwen3:4b".
 func shortName(model string) string {
 	if i := strings.LastIndex(model, "/"); i >= 0 {
 		return model[i+1:]

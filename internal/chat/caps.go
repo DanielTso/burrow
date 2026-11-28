@@ -17,7 +17,7 @@ type Caps struct {
 	Context         int     // context window burrow configures and trims to
 }
 
-// family strips "ai/" style namespaces and ":tag": "ai/qwen3:4B" -> "qwen3".
+// family strips "ai/" style namespaces and ":tag": "ai/qwen3:4b" -> "qwen3".
 func family(ref string) string {
 	if i := strings.LastIndex(ref, "/"); i >= 0 {
 		ref = ref[i+1:]
@@ -65,7 +65,7 @@ func CapsFor(m dmr.Model, overrides map[string]config.ModelOverride, defaultCtx 
 	c.ParamsB = ParseParams(m.Params)
 	c.Context = defaultCtx
 	for _, key := range []string{untagged(m.ID), m.ID} { // exact applied last, so it wins
-		o, ok := overrides[key]
+		o, ok := lookupFold(overrides, key)
 		if !ok {
 			continue
 		}
@@ -80,4 +80,17 @@ func CapsFor(m dmr.Model, overrides map[string]config.ModelOverride, defaultCtx 
 		}
 	}
 	return c
+}
+
+// lookupFold finds key in m ignoring case (model refs are matched that way).
+func lookupFold(m map[string]config.ModelOverride, key string) (config.ModelOverride, bool) {
+	if o, ok := m[key]; ok {
+		return o, true
+	}
+	for k, o := range m {
+		if strings.EqualFold(k, key) {
+			return o, true
+		}
+	}
+	return config.ModelOverride{}, false
 }

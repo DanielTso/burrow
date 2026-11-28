@@ -126,8 +126,8 @@ func TestOSC52(t *testing.T) {
 }
 
 func TestStatusBarPlainText(t *testing.T) {
-	s := StatusBar(Term{Rich: false}, "ai/qwen3:4B", "thinking · budget 2048", true, "/home/u/proj")
-	require(t, s == "qwen3:4B · thinking · budget 2048 · memory on · /home/u/proj", s)
+	s := StatusBar(Term{Rich: false}, "ai/qwen3:4b", "thinking · budget 2048", true, "/home/u/proj")
+	require(t, s == "qwen3:4b · thinking · budget 2048 · memory on · /home/u/proj", s)
 }
 
 func TestGlamourRendersRealMarkdown(t *testing.T) {

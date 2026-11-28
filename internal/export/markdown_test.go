@@ -20,10 +20,10 @@ func require(t *testing.T, ok bool, msg ...any) {
 var day = time.Date(2026, 11, 28, 14, 3, 0, 0, time.UTC)
 
 func sample() (store.Session, []store.StoredMessage) {
-	s := store.Session{ID: "ab12cd34", Title: "find big files", Model: "ai/qwen3:4B", Created: day}
+	s := store.Session{ID: "ab12cd34", Title: "find big files", Model: "ai/qwen3:4b", Created: day}
 	ms := []store.StoredMessage{
-		{Role: "user", Content: "find big files", Model: "ai/qwen3:4B", Effort: "med", Created: day},
-		{Role: "assistant", Content: "Use du:\n\n```sh\ndu -ah . | sort -rh | head\n```", Reasoning: "think", Model: "ai/qwen3:4B", Effort: "med", TokensIn: 10, TokensOut: 20, Created: day},
+		{Role: "user", Content: "find big files", Model: "ai/qwen3:4b", Effort: "med", Created: day},
+		{Role: "assistant", Content: "Use du:\n\n```sh\ndu -ah . | sort -rh | head\n```", Reasoning: "think", Model: "ai/qwen3:4b", Effort: "med", TokensIn: 10, TokensOut: 20, Created: day},
 	}
 	return s, ms
 }
@@ -35,7 +35,7 @@ func TestRenderFrontMatterAndSections(t *testing.T) {
 	want := `---
 title: "find big files"
 date: 2026-11-28T14:03:00Z
-model: ai/qwen3:4B
+model: ai/qwen3:4b
 effort: med
 session_id: ab12cd34
 tokens_in: 10
@@ -49,7 +49,7 @@ tool: burrow
 
 find big files
 
-## qwen3:4B
+## qwen3:4b
 
 Use du:
 
@@ -72,7 +72,7 @@ func TestRenderInterrupted(t *testing.T) {
 func TestRenderLastOnlyLastAnswer(t *testing.T) {
 	s, ms := sample()
 	got := string(RenderLast(s, ms))
-	require(t, !strings.Contains(got, "## You") && strings.Contains(got, "## qwen3:4B") && strings.Contains(got, "tool: burrow"), got)
+	require(t, !strings.Contains(got, "## You") && strings.Contains(got, "## qwen3:4b") && strings.Contains(got, "tool: burrow"), got)
 }
 
 func TestFrontMatterTitleEscaped(t *testing.T) {

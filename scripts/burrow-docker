@@ -2,10 +2,19 @@
 # Run burrow from its Docker image, keeping memory, chats and exports in ~/.burrow.
 # --network host lets the container reach Model Runner on localhost:12434.
 set -eu
+umask 077
 mkdir -p "$HOME/.burrow"
-tty_flags="-i"
-[ -t 0 ] && [ -t 1 ] && tty_flags="-it"
-exec docker run --rm $tty_flags --network host \
+chmod 700 "$HOME/.burrow"
+# Attach stdin only when there is something to attach: a terminal (-it) or
+# piped input (-i). Otherwise burrow -p would wait on a stdin that never ends.
+if [ -t 0 ] && [ -t 1 ]; then
+  io_flags="-it"
+elif [ -t 0 ]; then
+  io_flags=""
+else
+  io_flags="-i"
+fi
+exec docker run --rm $io_flags --network host \
   --user "$(id -u):$(id -g)" \
   -e TERM -e COLORFGBG -e GLAMOUR_STYLE \
   -v "$HOME/.burrow:/data" \

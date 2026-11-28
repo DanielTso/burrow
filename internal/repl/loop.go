@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ergochat/readline"
+	"golang.org/x/term"
 
 	"burrow/internal/dmr"
 	"burrow/internal/ui"
@@ -47,7 +48,7 @@ func (r rlReader) ReadLine(prompt string) (string, error) {
 func (r rlReader) Close() { r.rl.Close() }
 
 func (a *App) newReader() (lineReader, error) {
-	if a.In != nil || !a.Term.Rich {
+	if !a.useReadline(term.IsTerminal(int(os.Stdin.Fd()))) {
 		in := a.In
 		if in == nil {
 			in = os.Stdin
@@ -99,7 +100,7 @@ func Run(ctx context.Context, a *App) error {
 		if text == "" {
 			continue
 		}
-		if handled, quit, err := Dispatch(ctx, a, text); handled {
+		if handled, quit, err := a.command(ctx, text); handled {
 			if err != nil {
 				a.printf("%s\n", a.Term.Err(err.Error()))
 			}
@@ -111,6 +112,17 @@ func Run(ctx context.Context, a *App) error {
 		}
 		a.turn(ctx, text)
 	}
+}
+
+// command runs one slash command; Ctrl-C cancels just that command.
+func (a *App) command(ctx context.Context, text string) (handled, quit bool, err error) {
+	cmdCtx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	defer stop()
+	handled, quit, err = Dispatch(cmdCtx, a, text)
+	if err != nil && cmdCtx.Err() != nil && ctx.Err() == nil {
+		err = errors.New("cancelled")
+	}
+	return
 }
 
 func readMulti(r lineReader) string {
@@ -237,3 +249,7 @@ func (c completer) Do(line []rune, pos int) ([][]rune, int) {
 	}
 	return out, len([]rune(word))
 }
+
+// useReadline: line editing whenever input is a real terminal. Colour
+// (NO_COLOR, --plain) has nothing to do with it.
+func (a *App) useReadline(stdinTTY bool) bool { return a.In == nil && stdinTTY }

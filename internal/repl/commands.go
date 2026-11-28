@@ -29,7 +29,7 @@ func Registry() []Command {
 	return []Command{
 		{"model", "[name]", "switch model (picker if no name)", cmdModel},
 		{"models", "", "list local models", cmdModels},
-		{"pull", "<ref>", "download or update a model, e.g. /pull ai/qwen3:4B", cmdPull},
+		{"pull", "<ref>", "download or update a model, e.g. /pull ai/qwen3:4b", cmdPull},
 		{"rm", "<ref>", "delete a local model", cmdRm},
 		{"effort", "[off|low|med|high]", "how hard the model works", cmdEffort},
 		{"new", "", "start a new chat", cmdNew},
@@ -90,7 +90,7 @@ func cmdModel(ctx context.Context, a *App, args string) error {
 	}
 	if args == "" {
 		if len(a.Models) == 0 {
-			return errors.New("no models yet — try: /pull ai/qwen3:4B")
+			return errors.New("no models yet — try: /pull ai/qwen3:4b")
 		}
 		id, err := a.Pickers.PickModel(a.Models, a.Sess.Model)
 		if err != nil {
@@ -104,7 +104,7 @@ func cmdModel(ctx context.Context, a *App, args string) error {
 	}
 	caps := a.capsFor(m)
 	a.Sess.SwitchModel(m.ID, caps)
-	a.configure(ctx, m.ID, caps, a.Sess.Effort, false)
+	a.configureOrWarn(ctx, m.ID, caps, a.Sess.Effort)
 	a.okln("switched to " + m.ID + " · " + chat.Describe(a.Sess.Effort, caps))
 	return nil
 }
@@ -125,7 +125,7 @@ func cmdModels(ctx context.Context, a *App, _ string) error {
 		return err
 	}
 	if len(a.Models) == 0 {
-		a.dimln("no models yet — try: /pull ai/qwen3:4B")
+		a.dimln("no models yet — try: /pull ai/qwen3:4b")
 		return nil
 	}
 	for _, m := range a.Models {
@@ -140,7 +140,7 @@ func cmdModels(ctx context.Context, a *App, _ string) error {
 
 func cmdPull(ctx context.Context, a *App, args string) error {
 	if args == "" {
-		return errors.New("usage: /pull <ref>, e.g. /pull ai/qwen3:4B")
+		return errors.New("usage: /pull <ref>, e.g. /pull ai/qwen3:4b")
 	}
 	layers := map[string][2]int64{}
 	last := time.Time{}
@@ -208,7 +208,9 @@ func cmdEffort(ctx context.Context, a *App, args string) error {
 	a.Sess.Effort = e
 	if b, ok := chat.BudgetFor(e); ok && a.Sess.Caps.Thinking {
 		a.dimln(fmt.Sprintf("reloading %s with thinking budget %d…", a.Sess.Model, b))
-		a.configure(ctx, a.Sess.Model, a.Sess.Caps, e, true)
+		if err := a.configure(ctx, a.Sess.Model, a.Sess.Caps, e, true); err != nil {
+			return fmt.Errorf("%w — effort is %s, but the model keeps its old thinking budget", err, e)
+		}
 	}
 	a.okln("effort " + string(e) + " · " + chat.Describe(e, a.Sess.Caps))
 	return nil
@@ -278,7 +280,7 @@ func cmdResume(ctx context.Context, a *App, args string) error {
 	}
 	s.SwitchModel(m.ID, caps)
 	a.Sess = s
-	a.configure(ctx, m.ID, caps, s.Effort, false)
+	a.configureOrWarn(ctx, m.ID, caps, s.Effort)
 	a.okln(fmt.Sprintf("resumed %s · %d messages", sess.ID, len(s.History)))
 	return nil
 }

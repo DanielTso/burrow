@@ -94,5 +94,8 @@ func (c *Client) Stream(ctx context.Context, req ChatRequest, onDelta func(Delta
 	if ctx.Err() != nil {
 		return usage, ctx.Err()
 	}
-	return usage, ErrStreamInterrupted
+	if err := sc.Err(); err != nil {
+		return usage, fmt.Errorf("%w (%v) — Model Runner stopped mid-reply; try: docker model status", ErrStreamInterrupted, err)
+	}
+	return usage, fmt.Errorf("%w — Model Runner stopped mid-reply; try: docker model status", ErrStreamInterrupted)
 }

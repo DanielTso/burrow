@@ -3,7 +3,7 @@
 A small terminal chat for models served by **Docker Model Runner** (DMR). It's one static Go binary that talks only to your local Model Runner. Every chat is saved, it remembers what you approve about you, and it exports to Markdown.
 
 ```
-qwen3:4B · thinking · budget 2048 · memory on · ~/proj
+qwen3:4b · thinking · budget 2048 · memory on · ~/proj
 › how do I find the biggest files here?
 ▸ thought for 3s — /think to view
 Use du:
@@ -16,10 +16,10 @@ Use du:
 make install          # builds ./burrow and copies it to ~/.local/bin
 burrow                # pick a model, start chatting
 burrow -m ai/smollm2 -p "say hi"            # one answer, then exit
-cat notes.txt | burrow -m ai/qwen3:4B -p "summarize"
+cat notes.txt | burrow -m ai/qwen3:4b -p "summarize"
 ```
 
-You need Docker Model Runner running (`docker model status`) and at least one model (`docker model pull ai/qwen3:4B`, or `/pull` inside burrow).
+You need Docker Model Runner running (`docker model status`) and at least one model (`docker model pull ai/qwen3:4b`, or `/pull` inside burrow).
 
 ## Commands
 
@@ -68,7 +68,7 @@ If `BURROW_HOME` is set, all of these live under it. Example `config.toml`:
 
 ```toml
 version = 1
-model = "ai/qwen3:4B"      # skip the picker
+model = "ai/qwen3:4b"      # skip the picker
 effort = "med"
 context = 8192             # context window burrow asks Model Runner for
 render = "rich"            # or "plain"
@@ -96,7 +96,7 @@ The wrapper runs the 25 MB distroless image with `--network host` and your own u
 
 ## Models to try
 
-- `ai/qwen3:4B`: the best all-rounder at this size; thinking and tools.
+- `ai/qwen3:4b`: the best all-rounder at this size; thinking and tools.
 - `ai/smollm3`: fast 3B chat.
 - `ai/llama3.2`: fast chat.
 - `ai/smollm2`: tiny (360M) and very fast; good for testing.

@@ -78,7 +78,7 @@ func dmrServer(t *testing.T, configured *[]string) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/engines/v1/models":
-			io.WriteString(w, `{"data":[{"id":"ai/qwen3:4B","dmr":{"parameters":"4.02 B","size":"2.3 GiB"}},{"id":"ai/smollm2","dmr":{"parameters":"361.82 M","size":"256.35 MiB"}},{"id":"ai/mistral:latest","dmr":{"parameters":"7.25 B","size":"4.07 GiB"}}]}`)
+			io.WriteString(w, `{"data":[{"id":"ai/qwen3:4b","dmr":{"parameters":"4.02 B","size":"2.3 GiB"}},{"id":"ai/smollm2","dmr":{"parameters":"361.82 M","size":"256.35 MiB"}},{"id":"ai/mistral:latest","dmr":{"parameters":"7.25 B","size":"4.07 GiB"}}]}`)
 		case "/engines/_configure":
 			b, _ := io.ReadAll(r.Body)
 			*configured = append(*configured, string(b))
@@ -155,7 +155,7 @@ func TestModelSwitchConfiguresContextOnce(t *testing.T) {
 }
 
 func TestEffortCommandConfiguresBudget(t *testing.T) {
-	a, out, configured := newApp(t, &fakeChat{replies: []string{"hi"}}, "ai/qwen3:4B")
+	a, out, configured := newApp(t, &fakeChat{replies: []string{"hi"}}, "ai/qwen3:4b")
 	_, _, err := Dispatch(context.Background(), a, "/effort low")
 	require(t, err == nil && a.Sess.Effort == chat.Low, err)
 	last := (*configured)[len(*configured)-1]
@@ -241,7 +241,7 @@ func TestEndSessionSkipsSmallModel(t *testing.T) {
 
 func TestEndSessionAppendsApproved(t *testing.T) {
 	fc := &fakeChat{replies: []string{"a", "a", `{"facts":["Uses Fedora","Hates tabs"]}`}}
-	a, _, _ := newApp(t, fc, "ai/qwen3:4B")
+	a, _, _ := newApp(t, fc, "ai/qwen3:4b")
 	a.Sess.Send(context.Background(), "1", func(dmr.Delta) {})
 	a.Sess.Send(context.Background(), "2", func(dmr.Delta) {})
 	a.Pickers.(*fakePickers).index = []int{0, 1} // yes to fact 1, no to fact 2
@@ -252,8 +252,8 @@ func TestEndSessionAppendsApproved(t *testing.T) {
 
 func TestEndSessionIncognitoSkips(t *testing.T) {
 	fc := &fakeChat{replies: []string{"a"}}
-	a, _, _ := newApp(t, fc, "ai/qwen3:4B")
-	a.StartSession(context.Background(), "ai/qwen3:4B", true)
+	a, _, _ := newApp(t, fc, "ai/qwen3:4b")
+	a.StartSession(context.Background(), "ai/qwen3:4b", true)
 	a.Sess.Send(context.Background(), "1", func(dmr.Delta) {})
 	a.Sess.Send(context.Background(), "2", func(dmr.Delta) {})
 	calls := fc.calls
@@ -283,5 +283,5 @@ func TestCompleter(t *testing.T) {
 	got, n := c.Do([]rune("/mode"), 5)
 	require(t, n == 4 && len(got) == 2, got, n) // "mode" -> model, models
 	got, n = c.Do([]rune("/model ai/q"), 11)
-	require(t, n == 4 && len(got) == 1 && string(got[0]) == "wen3:4B", got, n)
+	require(t, n == 4 && len(got) == 1 && string(got[0]) == "wen3:4b", got, n)
 }

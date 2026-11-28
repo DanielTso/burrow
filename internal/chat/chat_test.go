@@ -25,7 +25,7 @@ func bp(b bool) *bool { return &b }
 // --- caps ---
 
 func TestCapsQwen3(t *testing.T) {
-	c := CapsFor(dmr.Model{ID: "ai/qwen3:4B", Params: "4.02 B"}, nil, 8192)
+	c := CapsFor(dmr.Model{ID: "ai/qwen3:4b", Params: "4.02 B"}, nil, 8192)
 	require(t, c.Thinking && c.Tools && c.ParamsB > 4 && c.Context == 8192, c)
 }
 
@@ -44,8 +44,8 @@ func TestCapsOverride(t *testing.T) {
 	ov := map[string]config.ModelOverride{"ai/mistral": {Context: 4096, Tools: bp(true)}}
 	c := CapsFor(dmr.Model{ID: "ai/mistral:latest", Params: "7.25 B"}, ov, 8192)
 	require(t, c.Tools && !c.Thinking && c.Context == 4096, c)
-	ov = map[string]config.ModelOverride{"ai/qwen3:4B": {Thinking: bp(false)}}
-	require(t, !CapsFor(dmr.Model{ID: "ai/qwen3:4B"}, ov, 8192).Thinking)
+	ov = map[string]config.ModelOverride{"ai/qwen3:4b": {Thinking: bp(false)}}
+	require(t, !CapsFor(dmr.Model{ID: "ai/qwen3:4b"}, ov, 8192).Thinking)
 }
 
 // --- effort ---
@@ -183,17 +183,6 @@ func TestSendStreamInterruptedReturnsError(t *testing.T) {
 	require(t, errors.Is(err, dmr.ErrStreamInterrupted) && r.Content == "Hel" && r.Interrupted, r, err)
 	ms, _ := st.Messages(s.ID)
 	require(t, len(ms) == 2 && ms[1].Interrupted, ms)
-}
-
-func TestSendOtherErrorKeepsUserMessageOnly(t *testing.T) {
-	st := newStore(t)
-	fc := &fakeChat{err: errors.New("model runner: boom")}
-	s, _ := NewSession(st, fc, "m", Caps{Context: 8192}, Med, "", false)
-	_, err := s.Send(context.Background(), "hi", func(dmr.Delta) {})
-	require(t, err != nil, err)
-	ms, _ := st.Messages(s.ID)
-	require(t, len(ms) == 1 && ms[0].Role == "user", ms)
-	require(t, len(s.History) == 1, s.History)
 }
 
 func TestSendIncognitoWritesNothing(t *testing.T) {

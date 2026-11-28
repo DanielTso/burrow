@@ -131,3 +131,13 @@ func (c *Client) Configure(ctx context.Context, r ConfigureRequest) error {
 	resp.Body.Close()
 	return nil
 }
+
+// Unload stops a loaded model so a new configuration can apply on next use.
+func (c *Client) Unload(ctx context.Context, model string) error {
+	resp, err := c.do(ctx, http.MethodPost, "/engines/unload", map[string][]string{"models": {model}}, "")
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	return nil
+}

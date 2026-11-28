@@ -3,6 +3,7 @@ package repl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -47,6 +48,7 @@ type App struct {
 	Pickers Pickers
 	Getenv  func(string) string
 	In      io.Reader // input when not a terminal (tests, pipes)
+	Err     io.Writer // diagnostics (stderr in one-shot); nil = Term.Out
 	Cwd     string
 
 	Sess          *chat.Session
@@ -59,6 +61,16 @@ type App struct {
 func (a *App) printf(format string, args ...any) { fmt.Fprintf(a.Term.Out, format, args...) }
 func (a *App) dimln(s string)                    { a.printf("%s\n", a.Term.Dim(s)) }
 func (a *App) okln(s string)                     { a.printf("%s\n", a.Term.OK(s)) }
+
+// warnln prints a diagnostic where it can't end up inside an answer:
+// a.Err when set (stderr in one-shot mode), else the terminal.
+func (a *App) warnln(s string) {
+	if a.Err != nil {
+		fmt.Fprintln(a.Err, "burrow: "+s)
+		return
+	}
+	a.dimln(s)
+}
 
 func (a *App) RefreshModels(ctx context.Context) error {
 	ms, err := a.DMR.ListModels(ctx)
@@ -79,12 +91,12 @@ func (a *App) resolveModel(name string) (dmr.Model, error) {
 	}
 	for _, c := range cands {
 		for _, m := range a.Models {
-			if m.ID == c {
+			if strings.EqualFold(m.ID, c) {
 				return m, nil
 			}
 		}
 		for _, m := range a.Models {
-			if i := strings.LastIndex(m.ID, ":"); i > 0 && m.ID[:i] == c {
+			if i := strings.LastIndex(m.ID, ":"); i > 0 && strings.EqualFold(m.ID[:i], c) {
 				return m, nil
 			}
 		}
@@ -97,13 +109,15 @@ func (a *App) capsFor(m dmr.Model) chat.Caps {
 }
 
 // configure applies context size (and the thinking budget for thinking
-// models) the first time a model is used, or when force is set.
-func (a *App) configure(ctx context.Context, model string, caps chat.Caps, eff chat.Effort, force bool) {
+// models) the first time a model is used, or when force is set. DMR refuses
+// to reconfigure a loaded model, so on that answer the model is unloaded
+// and the request retried; it reloads with the new settings on next use.
+func (a *App) configure(ctx context.Context, model string, caps chat.Caps, eff chat.Effort, force bool) error {
 	if a.configured == nil {
 		a.configured = map[string]bool{}
 	}
 	if a.configured[model] && !force {
-		return
+		return nil
 	}
 	req := dmr.ConfigureRequest{Model: model, ContextSize: caps.Context}
 	if caps.Thinking {
@@ -111,11 +125,24 @@ func (a *App) configure(ctx context.Context, model string, caps chat.Caps, eff c
 			req.Llamacpp = &dmr.LlamacppOpts{ReasoningBudget: &b}
 		}
 	}
-	if err := a.DMR.Configure(ctx, req); err != nil {
-		a.dimln("couldn't configure " + model + ": " + err.Error())
-		return
+	err := a.DMR.Configure(ctx, req)
+	if errors.Is(err, dmr.ErrRunnerActive) {
+		if err = a.DMR.Unload(ctx, model); err == nil {
+			err = a.DMR.Configure(ctx, req)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("couldn't configure %s: %w", model, err)
 	}
 	a.configured[model] = true
+	return nil
+}
+
+// configureOrWarn is configure for callers that can carry on without it.
+func (a *App) configureOrWarn(ctx context.Context, model string, caps chat.Caps, eff chat.Effort) {
+	if err := a.configure(ctx, model, caps, eff, false); err != nil {
+		a.warnln(err.Error())
+	}
 }
 
 func (a *App) memoryText() string {
@@ -124,11 +151,11 @@ func (a *App) memoryText() string {
 	}
 	t, over, err := a.Mem.Load()
 	if err != nil {
-		a.dimln("memory: " + err.Error())
+		a.warnln("memory: " + err.Error())
 		return ""
 	}
 	if over {
-		a.dimln(fmt.Sprintf("memory: USER.md is over %d tokens — trim it with /forget or /memory", a.Mem.MaxTokens))
+		a.warnln(fmt.Sprintf("memory: USER.md is over %d tokens — trim it with /forget or /memory", a.Mem.MaxTokens))
 	}
 	return t
 }
@@ -156,7 +183,7 @@ func (a *App) StartSession(ctx context.Context, model string, incognito bool) er
 		return err
 	}
 	a.Sess = s
-	a.configure(ctx, m.ID, caps, eff, false)
+	a.configureOrWarn(ctx, m.ID, caps, eff)
 	return nil
 }
 

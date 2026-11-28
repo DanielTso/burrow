@@ -23,6 +23,8 @@ var DefaultCandidates = []string{
 var (
 	ErrNoRunner          = errors.New("Model Runner not reachable")
 	ErrStreamInterrupted = errors.New("reply stream ended early")
+	// ErrRunnerActive: DMR won't reconfigure a model while it is loaded (HTTP 409).
+	ErrRunnerActive = errors.New("model is loaded")
 )
 
 // Client talks to one DMR base URL.
@@ -118,6 +120,9 @@ func httpError(resp *http.Response) error {
 	}
 	if msg == "" {
 		msg = resp.Status
+	}
+	if resp.StatusCode == http.StatusConflict {
+		return fmt.Errorf("%w: model runner: %s (HTTP %d)", ErrRunnerActive, msg, resp.StatusCode)
 	}
 	return fmt.Errorf("model runner: %s (HTTP %d)", msg, resp.StatusCode)
 }

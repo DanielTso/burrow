@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"time"
 
 	"golang.org/x/term"
 
@@ -37,7 +38,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, env func(stri
 	fs := flag.NewFlagSet("burrow", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	prompt := fs.String("p", "", "ask one question, print the answer and exit (stdin is appended if piped)")
-	model := fs.String("m", "", "model to use, e.g. ai/qwen3:4B")
+	model := fs.String("m", "", "model to use, e.g. ai/qwen3:4b")
 	effort := fs.String("e", "", "effort: off, low, med or high")
 	url := fs.String("url", "", "Model Runner base URL (default: auto-detect)")
 	noMemory := fs.Bool("no-memory", false, "don't read or write memory, don't save this chat")
@@ -124,11 +125,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, env func(stri
 		Mem:     memory.Memory{Path: paths.MemoryFile, MaxTokens: cfg.Memory.MaxTokens},
 		Pickers: repl.TermPickers{}, Getenv: env,
 	}
+	if oneShot {
+		a.Err = stderr // keep diagnostics out of the answer
+	}
 	if err := a.RefreshModels(ctx); err != nil {
 		return fail(1, "%v", err)
 	}
 	if len(a.Models) == 0 {
-		return fail(1, "no models yet — pull one first: docker model pull ai/qwen3:4B")
+		return fail(1, "no models yet — pull one first: docker model pull ai/qwen3:4b")
 	}
 
 	chosen := *model
@@ -136,7 +140,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, env func(stri
 		chosen = cfg.Model
 	}
 	if chosen == "" {
-		if oneShot || !t.Rich {
+		if oneShot { // the picker needs a terminal, not colour (NO_COLOR / --plain still get it)
 			return fail(1, "no model selected; use -m <model> (see: docker model ls)")
 		}
 		if chosen, err = a.Pickers.PickModel(a.Models, ""); err != nil {
@@ -158,13 +162,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, env func(stri
 
 func oneShotRun(ctx context.Context, a *repl.App, prompt string, stdin io.Reader, stdout, stderr io.Writer) int {
 	text := prompt
+	ctxWin := a.Sess.Caps.Context
 	if !isTTY(stdin) {
-		b, err := io.ReadAll(stdin)
+		b, err := readStdin(ctx, stdin, int64(ctxWin)*4, stderr)
+		if ctx.Err() != nil {
+			return 130
+		}
 		if err != nil {
 			fmt.Fprintf(stderr, "burrow: reading stdin: %v\n", err)
 			return 1
 		}
-		if in := strings.TrimRight(string(b), "\n"); in != "" {
+		if in := strings.TrimRight(b, "\n"); in != "" {
 			if text != "" {
 				text += "\n\n"
 			}
@@ -175,10 +183,9 @@ func oneShotRun(ctx context.Context, a *repl.App, prompt string, stdin io.Reader
 		fmt.Fprintln(stderr, "burrow: nothing to ask — use -p \"question\" or pipe text in")
 		return 2
 	}
-	ctxWin := a.Sess.Caps.Context
 	if n := chat.EstimateTokens(text); n > ctxWin*85/100 {
-		fmt.Fprintf(stderr, "burrow: input is ~%d tokens; %s context is %d (set [models.%q] context or split the input)\n",
-			n, a.Sess.Model, ctxWin, a.Sess.Model)
+		fmt.Fprintf(stderr, "burrow: input is ~%d tokens or more; %s context is %d, about %d of it for input (set [models.%q] context or split the input)\n",
+			n, a.Sess.Model, ctxWin, ctxWin*85/100, a.Sess.Model)
 		return 2
 	}
 	var last byte
@@ -199,4 +206,36 @@ func oneShotRun(ctx context.Context, a *repl.App, prompt string, stdin io.Reader
 		return 130
 	}
 	return 0
+}
+
+// stdinHintAfter is how long one-shot mode waits on silent piped input
+// before saying so on stderr.
+var stdinHintAfter = 3 * time.Second
+
+// readStdin reads piped input for one-shot mode. It gives up on Ctrl-C (an
+// open pipe that never closes must not trap the user), says what it's
+// waiting for if nothing arrives for a while, and reads at most max+1 bytes
+// so a huge pipe is rejected without loading all of it.
+func readStdin(ctx context.Context, r io.Reader, max int64, stderr io.Writer) (string, error) {
+	type result struct {
+		b   []byte
+		err error
+	}
+	got := make(chan result, 1)
+	go func() {
+		b, err := io.ReadAll(io.LimitReader(r, max+1))
+		got <- result{b, err}
+	}()
+	hint := time.NewTimer(stdinHintAfter)
+	defer hint.Stop()
+	for {
+		select {
+		case res := <-got:
+			return string(res.b), res.err
+		case <-hint.C:
+			fmt.Fprintln(stderr, "burrow: waiting for input on stdin… (Ctrl-D ends it; add </dev/null to skip it)")
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
 }

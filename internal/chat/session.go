@@ -117,12 +117,11 @@ func Trim(system string, hist []dmr.Message, window int) ([]dmr.Message, int) {
 }
 
 // Send adds the user's message, streams the reply, and saves both.
+// If the request fails before anything is generated, neither is kept.
 // A cancelled reply (Ctrl-C) is kept and saved as interrupted, with a nil error.
 // A connection that drops mid-reply is kept and saved too, and its error returned.
 func (s *Session) Send(ctx context.Context, user string, onDelta func(dmr.Delta)) (Reply, error) {
 	s.History = append(s.History, dmr.Message{Role: "user", Content: user})
-	s.UserTurns++
-	s.save(store.StoredMessage{Role: "user", Content: user, Model: s.Model, Effort: string(s.Effort)})
 
 	system := BuildSystem(BaseSystem, s.MemoryText, s.System)
 	kept, dropped := Trim(system, s.History, s.Caps.Context)
@@ -144,8 +143,13 @@ func (s *Session) Send(ctx context.Context, user string, onDelta func(dmr.Delta)
 			err = nil
 		}
 	default:
-		return r, err // nothing was generated; the user message stays in history
+		// Nothing was generated: forget the user message so a retry doesn't
+		// send two user turns in a row (strict chat templates reject that).
+		s.History = s.History[:len(s.History)-1]
+		return r, err
 	}
+	s.UserTurns++
+	s.save(store.StoredMessage{Role: "user", Content: user, Model: s.Model, Effort: string(s.Effort)})
 	s.History = append(s.History, dmr.Message{Role: "assistant", Content: r.Content})
 	s.save(store.StoredMessage{Role: "assistant", Content: r.Content, Reasoning: r.Reasoning, Model: s.Model,
 		Effort: string(s.Effort), TokensIn: usage.PromptTokens, TokensOut: usage.CompletionTokens, Interrupted: r.Interrupted})
