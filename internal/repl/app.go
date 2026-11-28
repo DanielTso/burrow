@@ -55,8 +55,8 @@ type App struct {
 	Models        []dmr.Model
 	LastReasoning string
 	ThinkAlways   bool
-	configured    map[string]bool // explicit context applied this run
-	discovered    map[string]int  // context size Model Runner reported
+	configured    map[string]int // window in effect after trying an explicit context this run
+	discovered    map[string]int // context size Model Runner reported
 }
 
 func (a *App) printf(format string, args ...any) { fmt.Fprintf(a.Term.Out, format, args...) }
@@ -101,7 +101,7 @@ const fallbackContext = 8192
 func (a *App) useModel(ctx context.Context, m dmr.Model, eff chat.Effort) chat.Caps {
 	caps := a.capsFor(m)
 	if a.discovered == nil {
-		a.discovered, a.configured = map[string]int{}, map[string]bool{}
+		a.discovered, a.configured = map[string]int{}, map[string]int{}
 	}
 	found, ok := a.discovered[m.ID]
 	if !ok {
@@ -115,22 +115,26 @@ func (a *App) useModel(ctx context.Context, m dmr.Model, eff chat.Effort) chat.C
 		}
 		return caps
 	}
-	if found == caps.Context || a.configured[m.ID] {
+	if found == caps.Context {
 		return caps
 	}
-	a.configured[m.ID] = true
+	if w, ok := a.configured[m.ID]; ok { // tried this run: reuse the outcome
+		caps.Context = w
+		return caps
+	}
 	err := a.DMR.Configure(ctx, a.configureRequest(m.ID, caps.Context, caps, eff))
 	switch {
 	case errors.Is(err, dmr.ErrRunnerActive):
 		a.warnln(shortName(m.ID) + " is busy (another app is using it) — burrow will use its current settings")
-		if found > 0 {
-			caps.Context = found
-		}
 	case err != nil:
 		a.warnln(fmt.Sprintf("couldn't configure %s: %v", m.ID, err))
 	default:
 		a.discovered[m.ID] = caps.Context
 	}
+	if err != nil && found > 0 { // not applied: the model runs with what it had
+		caps.Context = found
+	}
+	a.configured[m.ID] = caps.Context
 	return caps
 }
 
@@ -209,7 +213,6 @@ func (a *App) StartSession(ctx context.Context, model string, incognito bool) er
 	if err != nil {
 		return err
 	}
-	s.Warn = a.warnln
 	a.Sess = s
 	return nil
 }

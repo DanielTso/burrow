@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"burrow/internal/dmr"
@@ -28,9 +29,8 @@ type Session struct {
 	History    []dmr.Message
 	Incognito  bool
 	UserTurns  int
-	Warn       func(string) // told once if saving fails; nil = quiet
 
-	warned bool
+	warned bool // a save failure was already reported
 
 	store *store.Store
 	cl    Chatter
@@ -49,8 +49,9 @@ type Reply struct {
 	Content, Reasoning string
 	Usage              dmr.Usage
 	Interrupted        bool
-	CutOff             bool // the reply hit the length limit
-	Trimmed            int  // old messages dropped by this send to fit the context window
+	CutOff             bool   // the reply hit the length limit
+	Warning            string // set once per chat when saving failed
+	Trimmed            int    // old messages dropped by this send to fit the context window
 }
 
 // NewSession starts a conversation. Its store row is created by the first
@@ -114,17 +115,28 @@ func (s *Session) estimate(system string) int {
 // size comes from the server's count for the last reply when that is still
 // valid, else from the estimate. Past 75% of the window (or with too little
 // room for a reply) it drops whole old turns down to 40% in one step.
-func (s *Session) fit(system, user string) (msgs []dmr.Message, maxTokens, dropped int) {
+// A message that leaves no room for a reply even alone is refused, and the
+// history is left as it was.
+func (s *Session) fit(system, user string) (msgs []dmr.Message, maxTokens, dropped int, err error) {
 	w := s.Caps.Context
 	input := s.estimate(system)
 	if s.lastTotal > 0 && system == s.lastSystem && w == s.lastWindow {
 		input = s.lastTotal + EstimateTokens(user)
 	}
 	if input > w*75/100 || w-input-slack < replyFloor {
+		before, total := s.start, s.lastTotal
 		dropped = s.trim(system, false)
 		input = s.estimate(system)
+		if w-input-slack < replyFloor {
+			s.start, s.lastTotal = before, total
+			if sys := EstimateTokens(system); w-sys-slack < replyFloor {
+				return nil, 0, 0, fmt.Errorf("the system prompt (memory and /system) is ~%d tokens; %s's context is %d — shorten /system or USER.md", sys, s.Model, w)
+			}
+			return nil, 0, 0, fmt.Errorf("that message is ~%d tokens; %s's context is %d — shorten it or split it",
+				EstimateTokens(user), s.Model, w)
+		}
 	}
-	return s.messages(system), max(w-input-slack, 1), dropped
+	return s.messages(system), w - input - slack, dropped, nil
 }
 
 func (s *Session) messages(system string) []dmr.Message {
@@ -161,7 +173,11 @@ func (s *Session) Send(ctx context.Context, user string, onDelta func(dmr.Delta)
 	s.History = append(s.History, dmr.Message{Role: "user", Content: user})
 
 	system := BuildSystem(BaseSystem, s.MemoryText, s.System)
-	msgs, room, dropped := s.fit(system, user)
+	msgs, room, dropped, err := s.fit(system, user)
+	if err != nil {
+		s.History = s.History[:len(s.History)-1]
+		return Reply{}, err
+	}
 
 	var content, reasoning strings.Builder
 	stream := func() (dmr.Usage, error) {
@@ -178,10 +194,12 @@ func (s *Session) Send(ctx context.Context, user string, onDelta func(dmr.Delta)
 	}
 	usage, err := stream()
 	if errors.Is(err, dmr.ErrContextExceeded) && content.Len() == 0 && reasoning.Len() == 0 {
-		// Our estimate was off: drop more and try once more.
-		dropped += s.trim(system, true)
-		msgs, room = s.messages(system), max(s.Caps.Context-s.estimate(system)-slack, 1)
-		usage, err = stream()
+		// Our estimate was off: drop more and try once more (if there is more to drop).
+		if n := s.trim(system, true); n > 0 {
+			dropped += n
+			msgs, room = s.messages(system), max(s.Caps.Context-s.estimate(system)-slack, 1)
+			usage, err = stream()
+		}
 	}
 	r := Reply{Content: content.String(), Reasoning: reasoning.String(), Usage: usage, Trimmed: dropped,
 		CutOff: usage.FinishReason == "length"}
@@ -205,16 +223,20 @@ func (s *Session) Send(ctx context.Context, user string, onDelta func(dmr.Delta)
 		return r, err
 	}
 	s.UserTurns++
-	s.save(store.StoredMessage{Role: "user", Content: user, Model: s.Model, Effort: string(s.Effort)})
+	r.Warning = s.save(store.StoredMessage{Role: "user", Content: user, Model: s.Model, Effort: string(s.Effort)})
 	s.History = append(s.History, dmr.Message{Role: "assistant", Content: r.Content})
-	s.save(store.StoredMessage{Role: "assistant", Content: r.Content, Reasoning: r.Reasoning, Model: s.Model,
-		Effort: string(s.Effort), TokensIn: usage.PromptTokens, TokensOut: usage.CompletionTokens, Interrupted: r.Interrupted})
+	if w := s.save(store.StoredMessage{Role: "assistant", Content: r.Content, Reasoning: r.Reasoning, Model: s.Model,
+		Effort: string(s.Effort), TokensIn: usage.PromptTokens, TokensOut: usage.CompletionTokens, Interrupted: r.Interrupted}); w != "" {
+		r.Warning = w
+	}
 	return r, err
 }
 
-func (s *Session) save(m store.StoredMessage) {
+// save stores m. A failure never breaks the chat; the first one in a chat
+// comes back as a warning for the caller to show.
+func (s *Session) save(m store.StoredMessage) string {
 	if s.Incognito || s.store == nil {
-		return
+		return ""
 	}
 	err := error(nil)
 	if s.ID == "" {
@@ -223,8 +245,9 @@ func (s *Session) save(m store.StoredMessage) {
 	if err == nil {
 		err = s.store.AddMessage(s.ID, m)
 	}
-	if err != nil && !s.warned && s.Warn != nil { // a failed save must not break the chat
+	if err != nil && !s.warned {
 		s.warned = true
-		s.Warn("couldn't save this chat: " + err.Error())
+		return "couldn't save this chat: " + err.Error()
 	}
+	return ""
 }

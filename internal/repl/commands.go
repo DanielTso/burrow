@@ -282,7 +282,6 @@ func cmdResume(ctx context.Context, a *App, args string) error {
 		return err
 	}
 	s.SwitchModel(m.ID, caps)
-	s.Warn = a.warnln
 	a.Sess = s
 	a.okln(fmt.Sprintf("resumed %s · %d messages", sess.ID, len(s.History)))
 	return nil

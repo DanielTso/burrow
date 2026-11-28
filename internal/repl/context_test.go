@@ -129,3 +129,24 @@ func TestExportBeforeFirstMessage(t *testing.T) {
 	_, _, err := Dispatch(context.Background(), a, "/export")
 	require(t, err != nil && err.Error() == "nothing to export yet", err)
 }
+
+// Final review I2: the save warning is printed after the answer's redraw,
+// so the redraw can't erase it.
+func TestSaveWarningSurvivesRichRedraw(t *testing.T) {
+	a, out := newAppWith(t, &fakeChat{replies: []string{"line one\nline two\n\nline three\n"}}, "ai/smollm2", &fakeRunner{}, nil)
+	a.Term.Rich, a.Term.Style = true, "dark"
+	a.Store.Close()
+	a.turn(context.Background(), "hi")
+	o := out.String()
+	require(t, strings.LastIndex(o, "couldn't save") > strings.LastIndex(o, "\x1b[J"), o)
+}
+
+// Final review I3: the window burrow fell back to on a busy model is kept
+// for later sessions in the same run.
+func TestBusyFallbackKeptAcrossSessions(t *testing.T) {
+	f := &fakeRunner{ctxSize: 8192, busy: true}
+	a, _ := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/smollm2", f, func(c *config.Config) { c.Context = 32768 })
+	require(t, a.Sess.Caps.Context == 8192, a.Sess.Caps.Context)
+	_, _, err := Dispatch(context.Background(), a, "/new")
+	require(t, err == nil && a.Sess.Caps.Context == 8192 && len(f.postList()) == 1, err, a.Sess.Caps.Context, f.postList())
+}

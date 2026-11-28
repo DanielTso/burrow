@@ -204,6 +204,12 @@ func oneShotRun(ctx context.Context, a *repl.App, prompt string, stdin io.Reader
 		fmt.Fprintf(stderr, "burrow: %v\n", err)
 		return 1
 	}
+	if reply.Warning != "" {
+		fmt.Fprintf(stderr, "burrow: %s\n", reply.Warning)
+	}
+	if reply.CutOff {
+		fmt.Fprintln(stderr, "burrow: ✂ reply hit the length limit")
+	}
 	if reply.Interrupted {
 		return 130
 	}

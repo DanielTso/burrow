@@ -178,8 +178,8 @@ func TestSendIncognitoWritesNothing(t *testing.T) {
 func TestSendReportsTrim(t *testing.T) {
 	st := newStore(t)
 	fc := &fakeChat{deltas: []dmr.Delta{{Content: "ok"}}}
-	s, _ := NewSession(st, fc, "m", Caps{Context: 100}, Med, "", false)
-	s.History = msgs(4, 80)
+	s, _ := NewSession(st, fc, "m", Caps{Context: 2048}, Med, "", false)
+	s.History = msgs(4, 2000)
 	r, _ := s.Send(context.Background(), "hi", func(dmr.Delta) {})
 	require(t, r.Trimmed > 0, r.Trimmed)
 	require(t, len(fc.got[0].Messages) < 6, len(fc.got[0].Messages))

@@ -125,3 +125,22 @@ func TestOneShotCountsSystemAndMemory(t *testing.T) {
 	code := run([]string{"-p", strings.Repeat("q", 900), "-m", "ai/smollm2", "--url", srv.URL}, strings.NewReader(""), &out, &errb, e)
 	require(t, code == 2 && strings.Contains(errb.String(), "context is 1024"), code, errb.String())
 }
+
+// Final review: a cut-off one-shot answer says so on stderr.
+func TestOneShotCutOffNotice(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/engines/v1/models":
+			io.WriteString(w, `{"data":[{"id":"ai/smollm2","dmr":{"parameters":"361.82 M"}}]}`)
+		case "/engines/v1/chat/completions":
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	var out, errb bytes.Buffer
+	code := run([]string{"-p", "hi", "-m", "smollm2", "--url", srv.URL}, strings.NewReader(""), &out, &errb, env(t))
+	require(t, code == 0 && out.String() == "Hel\n" && strings.Contains(errb.String(), "length limit"), code, out.String(), errb.String())
+}

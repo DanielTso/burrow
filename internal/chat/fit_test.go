@@ -88,7 +88,7 @@ func TestFitRecomputesAfterSystemChange(t *testing.T) {
 	s, _ := NewSession(nil, fc, "m", Caps{Context: 8192}, Med, "", true)
 	s.History = msgs(10, 300)
 	send(t, s, "a")
-	s.System = strings.Repeat("z", 30000)
+	s.System = strings.Repeat("z", 18000)
 	r := send(t, s, "b")
 	require(t, r.Trimmed > 0, "a /system change must not reuse the old server count")
 }
@@ -158,10 +158,35 @@ func TestNoSessionRowUntilFirstMessage(t *testing.T) {
 func TestSaveFailureWarnsOnce(t *testing.T) {
 	st := newStore(t)
 	s, _ := NewSession(st, &scriptChat{steps: []step{{content: "ok"}}}, "m", Caps{Context: 8192}, Med, "", false)
-	var warned []string
-	s.Warn = func(m string) { warned = append(warned, m) }
 	st.Close()
-	send(t, s, "one")
-	send(t, s, "two")
-	require(t, len(warned) == 1 && strings.Contains(warned[0], "couldn't save"), warned)
+	r1, r2 := send(t, s, "one"), send(t, s, "two")
+	require(t, strings.Contains(r1.Warning, "couldn't save") && r2.Warning == "", r1.Warning, r2.Warning)
+}
+
+// Final review I1: a message too big for the window is refused before
+// sending, and the earlier history is not lost.
+func TestOversizedMessageRefusedKeepsHistory(t *testing.T) {
+	fc := &scriptChat{steps: []step{{content: "ok"}}}
+	s, _ := NewSession(nil, fc, "m", Caps{Context: 8192}, Med, "", true)
+	s.History = msgs(4, 100)
+	_, err := s.Send(context.Background(), strings.Repeat("p", 30000), func(dmr.Delta) {})
+	require(t, err != nil && strings.Contains(err.Error(), "tokens") && len(fc.got) == 0, err, len(fc.got))
+	require(t, len(s.History) == 4, len(s.History))
+	send(t, s, "q")
+	require(t, len(fc.got[0].Messages) == 6, len(fc.got[0].Messages)) // system + 4 + q
+}
+
+// Final review: nothing left to drop means no identical resend.
+func TestContextExceededNothingToDropNoResend(t *testing.T) {
+	fc := &scriptChat{steps: []step{{err: fmt.Errorf("x: %w", dmr.ErrContextExceeded)}}}
+	s, _ := NewSession(nil, fc, "m", Caps{Context: 8192}, Med, "", true)
+	_, err := s.Send(context.Background(), "q", func(dmr.Delta) {})
+	require(t, err != nil && len(fc.got) == 1, err, len(fc.got))
+}
+
+func TestHugeSystemPromptNamedInError(t *testing.T) {
+	s, _ := NewSession(nil, &scriptChat{steps: []step{{content: "ok"}}}, "m", Caps{Context: 8192}, Med, "", true)
+	s.System = strings.Repeat("z", 30000)
+	_, err := s.Send(context.Background(), "q", func(dmr.Delta) {})
+	require(t, err != nil && strings.Contains(err.Error(), "system prompt"), err)
 }

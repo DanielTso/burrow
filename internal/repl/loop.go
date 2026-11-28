@@ -178,6 +178,9 @@ func (a *App) turn(ctx context.Context, text string) {
 	if reply.Interrupted && err == nil {
 		a.dimln("(stopped)")
 	}
+	if reply.Warning != "" { // after the redraw, so it can't be erased
+		a.warnln(reply.Warning)
+	}
 	if reply.CutOff {
 		a.dimln("✂ reply hit the length limit")
 	}
