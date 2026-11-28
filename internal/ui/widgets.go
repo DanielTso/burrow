@@ -1,0 +1,143 @@
+package ui
+
+import (
+	"encoding/base64"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"time"
+
+	"charm.land/huh/v2"
+
+	"burrow/internal/chat"
+	"burrow/internal/dmr"
+)
+
+var spinFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+// Spinner redraws one line every 100ms until stop is called, then clears it.
+// It does nothing when the terminal isn't rich.
+func Spinner(t Term, label func() string) (stop func()) {
+	if !t.Rich {
+		return func() {}
+	}
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+		for i := 0; ; i++ {
+			fmt.Fprintf(t.Out, "\r\x1b[K%s", t.Dim(spinFrames[i%len(spinFrames)]+" "+label()))
+			select {
+			case <-done:
+				fmt.Fprint(t.Out, "\r\x1b[K")
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	var once sync.Once
+	return func() { once.Do(func() { close(done); wg.Wait() }) }
+}
+
+// ThinkingLine summarises hidden reasoning after the model finishes thinking.
+func ThinkingLine(d time.Duration, tokens int) string {
+	return fmt.Sprintf("▸ thought for %ds — /think to view", int(d.Round(time.Second)/time.Second))
+}
+
+const gib = 1 << 30
+
+// ProgressLine is a pull progress bar: "[█████░░░░░] 42% · 1.2/2.9 GB".
+func ProgressLine(current, total int64, width int) string {
+	if total <= 0 {
+		return fmt.Sprintf("%.1f GB", float64(current)/gib)
+	}
+	if current > total {
+		current = total
+	}
+	bar := width - 24
+	if bar < 10 {
+		bar = 10
+	}
+	filled := int(int64(bar) * current / total)
+	return fmt.Sprintf("[%s%s] %d%% · %.1f/%.1f GB", strings.Repeat("█", filled), strings.Repeat("░", bar-filled),
+		current*100/total, float64(current)/gib, float64(total)/gib)
+}
+
+// OSC52 asks the terminal to put text on the clipboard. Works over SSH and
+// inside containers, with no clipboard tool installed.
+func OSC52(w io.Writer, text string) {
+	fmt.Fprintf(w, "\x1b]52;c;%s\a", base64.StdEncoding.EncodeToString([]byte(text)))
+}
+
+func shortModel(m string) string {
+	if i := strings.LastIndex(m, "/"); i >= 0 {
+		return m[i+1:]
+	}
+	return m
+}
+
+// StatusBar is the line printed above each prompt.
+func StatusBar(t Term, model, effortDesc string, memoryOn bool, cwd string) string {
+	mem := "memory off"
+	if memoryOn {
+		mem = "memory on"
+	}
+	if !t.Rich {
+		return strings.Join([]string{shortModel(model), effortDesc, mem, cwd}, " · ")
+	}
+	return t.Accent(shortModel(model)) + t.Dim(" · "+effortDesc+" · "+mem+" · "+cwd)
+}
+
+// --- interactive pickers (huh) — kept thin and untested ---
+
+// PickModel shows an arrow-key list of local models.
+func PickModel(models []dmr.Model, current string) (string, error) {
+	choice := current
+	opts := make([]huh.Option[string], 0, len(models))
+	for _, m := range models {
+		label := fmt.Sprintf("%-28s %8s  %s", m.ID, m.Size, m.Params)
+		opts = append(opts, huh.NewOption(label, m.ID).Selected(m.ID == current))
+	}
+	err := huh.NewForm(huh.NewGroup(huh.NewSelect[string]().Title("Pick a model").Options(opts...).Value(&choice))).Run()
+	return choice, err
+}
+
+// PickEffort shows the four effort levels.
+func PickEffort(current chat.Effort) (chat.Effort, error) {
+	choice := current
+	var opts []huh.Option[chat.Effort]
+	for _, e := range []chat.Effort{chat.Off, chat.Low, chat.Med, chat.High} {
+		opts = append(opts, huh.NewOption(string(e), e).Selected(e == current))
+	}
+	err := huh.NewForm(huh.NewGroup(huh.NewSelect[chat.Effort]().Title("Effort").Options(opts...).Value(&choice))).Run()
+	return choice, err
+}
+
+// PickIndex shows items and returns the chosen index.
+func PickIndex(title string, items []string) (int, error) {
+	choice := 0
+	opts := make([]huh.Option[int], len(items))
+	for i, it := range items {
+		opts[i] = huh.NewOption(it, i)
+	}
+	err := huh.NewForm(huh.NewGroup(huh.NewSelect[int]().Title(title).Options(opts...).Value(&choice))).Run()
+	return choice, err
+}
+
+// Confirm asks a yes/no question.
+func Confirm(prompt string) (bool, error) {
+	yes := false
+	err := huh.NewForm(huh.NewGroup(huh.NewConfirm().Title(prompt).Value(&yes))).Run()
+	return yes, err
+}
+
+// EditLine lets the user edit one line of text.
+func EditLine(title, initial string) (string, error) {
+	v := initial
+	err := huh.NewForm(huh.NewGroup(huh.NewInput().Title(title).Value(&v))).Run()
+	return v, err
+}

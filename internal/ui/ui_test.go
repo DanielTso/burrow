@@ -1,0 +1,139 @@
+package ui
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+)
+
+func require(t *testing.T, ok bool, msg ...any) {
+	t.Helper()
+	if !ok {
+		t.Fatal(msg...)
+	}
+}
+
+// --- SplitBlocks ---
+
+func TestSplitBlocksParagraphs(t *testing.T) {
+	d, r, f := SplitBlocks("a\nb\n\nc", false)
+	require(t, len(d) == 1 && d[0] == "a\nb\n\n" && r == "c" && !f, d, r, f)
+}
+
+func TestSplitBlocksFenceKeepsBlankLines(t *testing.T) {
+	d, r, f := SplitBlocks("```go\nx\n\ny\n```\nz", false)
+	require(t, len(d) == 1 && d[0] == "```go\nx\n\ny\n```\n" && r == "z" && !f, d, r, f)
+}
+
+func TestSplitBlocksFenceAfterParagraphLine(t *testing.T) {
+	d, r, _ := SplitBlocks("Use du:\n```sh\ndu\n```\n", false)
+	require(t, len(d) == 1 && strings.HasSuffix(d[0], "```\n") && r == "", d, r)
+}
+
+func TestSplitBlocksAcrossChunks(t *testing.T) {
+	var done []string
+	rest, in := "", false
+	for _, c := range []string{"``", "`\nx\n", "\n", "```\n"} {
+		var d []string
+		d, rest, in = SplitBlocks(rest+c, in)
+		done = append(done, d...)
+	}
+	require(t, len(done) == 1 && done[0] == "```\nx\n\n```\n" && rest == "" && !in, done, rest, in)
+}
+
+func TestSplitBlocksTildeAndIndentedFence(t *testing.T) {
+	d, _, f := SplitBlocks("   ~~~\na\n\nb\n   ~~~\n", false)
+	require(t, len(d) == 1 && !f, d)
+}
+
+// --- StreamRenderer ---
+
+func newTerm(rich bool, h int) (Term, *bytes.Buffer) {
+	var b bytes.Buffer
+	return Term{Out: &b, Rich: rich, Width: func() int { return 80 }, Height: func() int { return h }}, &b
+}
+
+func TestRendererPlainPassthrough(t *testing.T) {
+	tm, b := newTerm(false, 40)
+	r := NewStreamRenderer(tm, func(s string) (string, error) { t.Fatal("render called in plain mode"); return "", nil })
+	in := "Hello\n\n```go\nx\n```\nbye"
+	for _, c := range strings.SplitAfter(in, "\n") {
+		r.Write(c)
+	}
+	r.Close()
+	require(t, b.String() == in+"\n", b.String())
+}
+
+func TestRendererReplacesShortBlock(t *testing.T) {
+	tm, b := newTerm(true, 40)
+	r := NewStreamRenderer(tm, func(s string) (string, error) { return strings.ToUpper(s), nil })
+	r.Write("hello\n\n")
+	r.Close()
+	out := b.String()
+	require(t, strings.Contains(out, "\x1b[J") && strings.Contains(out, "HELLO"), out)
+	require(t, strings.Index(out, "hello") < strings.Index(out, "\x1b[J"), out)
+}
+
+func TestSplitBlocksUnclosedFenceFlushedOnClose(t *testing.T) {
+	tm, b := newTerm(true, 40)
+	calls := 0
+	r := NewStreamRenderer(tm, func(s string) (string, error) { calls++; return "R:" + s, nil })
+	r.Write("```\ncode")
+	r.Close()
+	require(t, calls == 1 && strings.Count(b.String(), "R:```\ncode") == 1, calls, b.String())
+}
+
+func TestRendererTallBlockNotReprinted(t *testing.T) {
+	tm, b := newTerm(true, 5)
+	r := NewStreamRenderer(tm, func(s string) (string, error) { t.Fatal("tall block must not be re-rendered"); return "", nil })
+	r.Write(strings.Repeat("line\n", 10) + "\n")
+	r.Close()
+	require(t, strings.Count(b.String(), "line") == 10 && !strings.Contains(b.String(), "\x1b[J"), b.String())
+}
+
+func TestRendererRenderErrorKeepsRaw(t *testing.T) {
+	tm, b := newTerm(true, 40)
+	r := NewStreamRenderer(tm, func(s string) (string, error) { return "", bytes.ErrTooLarge })
+	r.Write("hello\n\n")
+	r.Close()
+	require(t, strings.Count(b.String(), "hello") == 1, b.String())
+}
+
+func TestUpRowsCountsWrapping(t *testing.T) {
+	require(t, upRows("ab\ncd\n", 80) == 2)
+	require(t, upRows(strings.Repeat("x", 100)+"\n", 80) == 2)
+	require(t, upRows("ab\ncd", 80) == 1)
+}
+
+// --- widgets ---
+
+func TestProgressLine(t *testing.T) {
+	s := ProgressLine(50, 100, 40)
+	require(t, strings.Contains(s, "50%"), s)
+	require(t, strings.Contains(ProgressLine(1288490188, 3113851290, 40), "1.2/2.9 GB"), ProgressLine(1288490188, 3113851290, 40))
+	require(t, !strings.Contains(ProgressLine(5, 0, 40), "NaN"))
+}
+
+func TestThinkingLine(t *testing.T) {
+	require(t, ThinkingLine(12*time.Second, 340) == "▸ thought for 12s — /think to view", ThinkingLine(12*time.Second, 340))
+}
+
+func TestOSC52(t *testing.T) {
+	var b bytes.Buffer
+	OSC52(&b, "hi")
+	require(t, b.String() == "\x1b]52;c;aGk=\a", b.String())
+}
+
+func TestStatusBarPlainText(t *testing.T) {
+	s := StatusBar(Term{Rich: false}, "ai/qwen3:4B", "thinking · budget 2048", true, "/home/u/proj")
+	require(t, s == "qwen3:4B · thinking · budget 2048 · memory on · /home/u/proj", s)
+}
+
+func TestSpinnerNoopWhenPlain(t *testing.T) {
+	tm, b := newTerm(false, 40)
+	stop := Spinner(tm, func() string { return "x" })
+	time.Sleep(150 * time.Millisecond)
+	stop()
+	require(t, b.Len() == 0, b.String())
+}
