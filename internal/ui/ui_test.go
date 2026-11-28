@@ -130,6 +130,14 @@ func TestStatusBarPlainText(t *testing.T) {
 	require(t, s == "qwen3:4B · thinking · budget 2048 · memory on · /home/u/proj", s)
 }
 
+func TestStyleFromEnv(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	require(t, styleFromEnv(env(nil)) == "dark")
+	require(t, styleFromEnv(env(map[string]string{"COLORFGBG": "0;15"})) == "light")
+	require(t, styleFromEnv(env(map[string]string{"COLORFGBG": "15;0"})) == "dark")
+	require(t, styleFromEnv(env(map[string]string{"COLORFGBG": "0;15", "GLAMOUR_STYLE": "dark"})) == "dark")
+}
+
 func TestSpinnerNoopWhenPlain(t *testing.T) {
 	tm, b := newTerm(false, 40)
 	stop := Spinner(tm, func() string { return "x" })

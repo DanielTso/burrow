@@ -5,6 +5,7 @@ package ui
 import (
 	"io"
 	"os"
+	"strings"
 
 	"charm.land/lipgloss/v2"
 	"golang.org/x/term"
@@ -41,12 +42,24 @@ func Detect(out *os.File, renderPlain bool) Term {
 		},
 		Style: "dark",
 	}
-	if s := os.Getenv("GLAMOUR_STYLE"); s == "light" || s == "dark" {
-		t.Style = s
-	} else if t.Rich && !lipgloss.HasDarkBackground(os.Stdin, out) {
-		t.Style = "light"
-	}
+	t.Style = styleFromEnv(os.Getenv)
 	return t
+}
+
+// styleFromEnv picks the Markdown theme without querying the terminal
+// (a query can stall for seconds and swallow type-ahead): GLAMOUR_STYLE
+// wins, then COLORFGBG ("fg;bg", bg 7 or 15 = light), else dark.
+func styleFromEnv(getenv func(string) string) string {
+	if s := getenv("GLAMOUR_STYLE"); s == "light" || s == "dark" {
+		return s
+	}
+	if v := getenv("COLORFGBG"); v != "" {
+		parts := strings.Split(v, ";")
+		if bg := parts[len(parts)-1]; bg == "7" || bg == "15" {
+			return "light"
+		}
+	}
+	return "dark"
 }
 
 var (
