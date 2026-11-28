@@ -21,6 +21,8 @@ cat notes.txt | burrow -m ai/qwen3:4b -p "summarize"
 
 You need Docker Model Runner running (`docker model status`) and at least one model (`docker model pull ai/qwen3:4b`, or `/pull` inside burrow).
 
+Short names work everywhere: `-m qwen3` finds `docker.io/ai/qwen3:4b-instruct-2507`, and a name without a tag picks `:latest`. If a short name fits more than one model, burrow lists them and asks you to say which.
+
 ## Commands
 
 | Command | Does |
@@ -78,7 +80,7 @@ enabled = true
 reflect = true
 reflect_model = ""         # e.g. "ai/qwen3:8B"
 
-[models."ai/mistral"]      # correct burrow's guesses about a model
+[models."ai/mistral"]      # correct burrow's guesses about a model (no tag = every tag)
 context = 16384
 ```
 

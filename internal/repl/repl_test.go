@@ -284,4 +284,6 @@ func TestCompleter(t *testing.T) {
 	require(t, n == 4 && len(got) == 2, got, n) // "mode" -> model, models
 	got, n = c.Do([]rune("/model ai/q"), 11)
 	require(t, n == 4 && len(got) == 1 && string(got[0]) == "wen3:4b", got, n)
+	got, n = c.Do([]rune("/model q"), 8)
+	require(t, n == 1 && len(got) == 1 && string(got[0]) == "wen3:4b", got, n) // short names complete too
 }

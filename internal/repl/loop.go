@@ -14,6 +14,7 @@ import (
 	"github.com/ergochat/readline"
 	"golang.org/x/term"
 
+	"burrow/internal/chat"
 	"burrow/internal/dmr"
 	"burrow/internal/ui"
 )
@@ -200,12 +201,7 @@ func (a *App) turn(ctx context.Context, text string) {
 	}
 }
 
-func shortName(m string) string {
-	if i := strings.LastIndex(m, "/"); i >= 0 {
-		return m[i+1:]
-	}
-	return m
-}
+func shortName(m string) string { return chat.ShortName(m) }
 
 // completer tab-completes command names, model ids and session ids.
 type completer struct{ a *App }
@@ -227,7 +223,7 @@ func (c completer) Do(line []rune, pos int) ([][]rune, int) {
 		switch name {
 		case "model", "rm", "pull":
 			for _, m := range c.a.Models {
-				cands = append(cands, m.ID)
+				cands = append(cands, chat.ShortName(m.ID), m.ID)
 			}
 		case "resume", "export":
 			if ss, err := c.a.Store.Sessions(20); err == nil {

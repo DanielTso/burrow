@@ -58,17 +58,24 @@ func ParseParams(s string) float64 {
 	return v
 }
 
-// CapsFor combines the built-in table with user overrides (exact ref first,
-// then the ref without its tag).
+// CapsFor combines the built-in table with user overrides. Override keys
+// match the way names do (case, "docker.io/", missing tag); a key with no
+// tag covers every tag of that model, and an exact key is applied last.
 func CapsFor(m dmr.Model, overrides map[string]config.ModelOverride, defaultCtx int) Caps {
 	c := builtin[family(m.ID)]
 	c.ParamsB = ParseParams(m.Params)
 	c.Context = defaultCtx
-	for _, key := range []string{untagged(m.ID), m.ID} { // exact applied last, so it wins
-		o, ok := lookupFold(overrides, key)
-		if !ok {
-			continue
+	id := NormalizeRef(m.ID)
+	var repo, exact []config.ModelOverride
+	for k, o := range overrides {
+		switch {
+		case NormalizeRef(k) == id:
+			exact = append(exact, o)
+		case !hasTag(k) && untagged(NormalizeRef(k)) == untagged(id):
+			repo = append(repo, o)
 		}
+	}
+	for _, o := range append(repo, exact...) {
 		if o.Context > 0 {
 			c.Context = o.Context
 		}
@@ -80,17 +87,4 @@ func CapsFor(m dmr.Model, overrides map[string]config.ModelOverride, defaultCtx 
 		}
 	}
 	return c
-}
-
-// lookupFold finds key in m ignoring case (model refs are matched that way).
-func lookupFold(m map[string]config.ModelOverride, key string) (config.ModelOverride, bool) {
-	if o, ok := m[key]; ok {
-		return o, true
-	}
-	for k, o := range m {
-		if strings.EqualFold(k, key) {
-			return o, true
-		}
-	}
-	return config.ModelOverride{}, false
 }

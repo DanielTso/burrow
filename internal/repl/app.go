@@ -81,27 +81,9 @@ func (a *App) RefreshModels(ctx context.Context) error {
 	return nil
 }
 
-// resolveModel matches name against local models: exact id, then id without
-// its tag, then with an "ai/" namespace added.
+// resolveModel finds the local model a user means (see chat.Match).
 func (a *App) resolveModel(name string) (dmr.Model, error) {
-	name = strings.TrimSpace(name)
-	cands := []string{name}
-	if !strings.Contains(name, "/") {
-		cands = append(cands, "ai/"+name)
-	}
-	for _, c := range cands {
-		for _, m := range a.Models {
-			if strings.EqualFold(m.ID, c) {
-				return m, nil
-			}
-		}
-		for _, m := range a.Models {
-			if i := strings.LastIndex(m.ID, ":"); i > 0 && strings.EqualFold(m.ID[:i], c) {
-				return m, nil
-			}
-		}
-	}
-	return dmr.Model{}, fmt.Errorf("no local model %q — see /models, or /pull %s", name, name)
+	return chat.Match(a.Models, name)
 }
 
 func (a *App) capsFor(m dmr.Model) chat.Caps {

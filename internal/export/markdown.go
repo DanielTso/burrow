@@ -11,16 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"burrow/internal/chat"
 	"burrow/internal/store"
 )
 
-// shortName drops the "ai/"-style namespace: "ai/qwen3:4b" -> "qwen3:4b".
-func shortName(model string) string {
-	if i := strings.LastIndex(model, "/"); i >= 0 {
-		return model[i+1:]
-	}
-	return model
-}
+func shortName(model string) string { return chat.ShortName(model) }
 
 func frontMatter(b *strings.Builder, s store.Session, msgs []store.StoredMessage) {
 	model, effort := s.Model, ""
