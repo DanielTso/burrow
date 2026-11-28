@@ -106,6 +106,13 @@ func TestUpRowsCountsWrapping(t *testing.T) {
 	require(t, upRows("ab\ncd", 80) == 1)
 }
 
+func TestUpRowsTabsAndExactWidth(t *testing.T) {
+	require(t, upRows("\t"+strings.Repeat("x", 75)+"\n", 80) == 2, upRows("\t"+strings.Repeat("x", 75)+"\n", 80))
+	require(t, upRows(strings.Repeat("x", 80), 80) == 0, upRows(strings.Repeat("x", 80), 80))
+	require(t, upRows(strings.Repeat("x", 81), 80) == 1, upRows(strings.Repeat("x", 81), 80))
+	require(t, upRows("ab\tc", 80) == 0)
+}
+
 // --- widgets ---
 
 func TestProgressLine(t *testing.T) {

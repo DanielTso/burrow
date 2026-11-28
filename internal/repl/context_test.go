@@ -101,3 +101,25 @@ func TestEndSessionCtrlCSkips(t *testing.T) {
 		t.Fatal("Ctrl-C did not skip reflection")
 	}
 }
+
+// thinkChat streams reasoning slowly, then an answer.
+type thinkChat struct{}
+
+func (thinkChat) Stream(_ context.Context, _ dmr.ChatRequest, on func(dmr.Delta)) (dmr.Usage, error) {
+	for i := 0; i < 20; i++ {
+		on(dmr.Delta{Reasoning: "hm "})
+		time.Sleep(5 * time.Millisecond)
+	}
+	on(dmr.Delta{Content: "done\n"})
+	return dmr.Usage{}, nil
+}
+
+// Run with -race: the spinner reads the turn's state while deltas update it.
+func TestRichTurnNoRace(t *testing.T) {
+	a, out := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/qwen3:4b", &fakeRunner{}, nil)
+	a.Chat = thinkChat{}
+	require(t, a.StartSession(context.Background(), "ai/qwen3:4b", false) == nil) // picks up a.Chat
+	a.Term.Rich = true
+	a.turn(context.Background(), "think about it")
+	require(t, strings.Contains(out.String(), "done"), out.String())
+}

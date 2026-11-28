@@ -101,20 +101,38 @@ func (r *StreamRenderer) width() int {
 }
 
 // upRows is how many rows the cursor moved down while s was printed,
-// counting soft wraps at width w.
+// counting soft wraps at width w. Tabs advance to the next multiple of 8.
 func upRows(s string, w int) int {
 	lines := strings.Split(s, "\n")
 	n := 0
 	for _, l := range lines[:len(lines)-1] {
-		cols := lipgloss.Width(l)
-		rows := (cols + w - 1) / w
+		rows := (cols(l) + w - 1) / w
 		if rows < 1 {
 			rows = 1
 		}
 		n += rows
 	}
-	n += lipgloss.Width(lines[len(lines)-1]) / w
+	// The cursor on the unfinished last line: at exactly w columns the
+	// terminal holds the wrap until the next character, so it hasn't moved.
+	if c := cols(lines[len(lines)-1]); c > 0 {
+		n += (c - 1) / w
+	}
 	return n
+}
+
+// cols is the display width of one line, with tabs expanded.
+func cols(l string) int {
+	if !strings.Contains(l, "\t") {
+		return lipgloss.Width(l)
+	}
+	c := 0
+	for i, part := range strings.Split(l, "\t") {
+		if i > 0 {
+			c += 8 - c%8
+		}
+		c += lipgloss.Width(part)
+	}
+	return c
 }
 
 // GlamourRenderer formats Markdown for the terminal. style is "dark" or "light".

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ergochat/readline"
@@ -144,41 +145,29 @@ func (a *App) turn(ctx context.Context, text string) {
 
 	render := ui.NewStreamRenderer(a.Term, ui.GlamourRenderer(a.Term.Style, a.Term.Width))
 	start := time.Now()
-	var thinkStart time.Time
-	thinkTokens := 0
-	phase := "waiting" // waiting -> thinking -> answering
-	stopSpin := ui.Spinner(a.Term, func() string {
-		if phase == "thinking" {
-			return fmt.Sprintf("thinking… %ds · %d tokens", int(time.Since(thinkStart).Seconds()), thinkTokens)
-		}
-		return "waiting for " + shortName(a.Sess.Model) + "…"
-	})
+	st := &turnState{phase: "waiting"}
+	model := shortName(a.Sess.Model)
+	stopSpin := ui.Spinner(a.Term, func() string { return st.label(model) })
 
 	reply, err := a.Sess.Send(reqCtx, text, func(d dmr.Delta) {
 		if d.Reasoning != "" {
-			if phase == "waiting" {
-				thinkStart = time.Now()
-				phase = "thinking"
-				if a.ThinkAlways {
-					stopSpin()
-				}
+			if st.reasoning() && a.ThinkAlways {
+				stopSpin()
 			}
-			thinkTokens++
 			if a.ThinkAlways {
 				a.printf("%s", a.Term.Dim(d.Reasoning))
 			}
 		}
 		if d.Content != "" {
-			if phase != "answering" {
+			if was, thought, n := st.answering(); was != "answering" {
 				stopSpin()
-				if phase == "thinking" {
+				if was == "thinking" {
 					if a.ThinkAlways {
 						a.printf("\n\n")
 					} else {
-						a.dimln(ui.ThinkingLine(time.Since(thinkStart), thinkTokens))
+						a.dimln(ui.ThinkingLine(thought, n))
 					}
 				}
-				phase = "answering"
 			}
 			render.Write(d.Content)
 		}
@@ -206,6 +195,43 @@ func (a *App) turn(ctx context.Context, text string) {
 		}
 		a.dimln(stats)
 	}
+}
+
+// turnState is shared by the reply callback and the spinner goroutine.
+type turnState struct {
+	mu          sync.Mutex
+	phase       string // waiting -> thinking -> answering
+	thinkStart  time.Time
+	thinkTokens int
+}
+
+func (s *turnState) label(model string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.phase == "thinking" {
+		return fmt.Sprintf("thinking… %ds · %d tokens", int(time.Since(s.thinkStart).Seconds()), s.thinkTokens)
+	}
+	return "waiting for " + model + "…"
+}
+
+// reasoning counts a reasoning piece; it reports whether thinking just began.
+func (s *turnState) reasoning() (started bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.phase == "waiting" {
+		s.phase, s.thinkStart, started = "thinking", time.Now(), true
+	}
+	s.thinkTokens++
+	return started
+}
+
+// answering switches to the answer and returns the phase before, how long
+// thinking took and its token count.
+func (s *turnState) answering() (was string, thought time.Duration, tokens int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	was, s.phase = s.phase, "answering"
+	return was, time.Since(s.thinkStart), s.thinkTokens
 }
 
 func shortName(m string) string { return chat.ShortName(m) }
