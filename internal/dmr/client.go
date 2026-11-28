@@ -100,7 +100,7 @@ func httpError(resp *http.Response) error {
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	msg := strings.TrimSpace(string(b))
 	var j struct {
-		Error any `json:"error"`
+		Error any    `json:"error"`
 		Msg   string `json:"message"`
 	}
 	if json.Unmarshal(b, &j) == nil {

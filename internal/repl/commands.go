@@ -1,0 +1,557 @@
+package repl
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"burrow/internal/chat"
+	"burrow/internal/dmr"
+	"burrow/internal/export"
+	"burrow/internal/memory"
+	"burrow/internal/ui"
+)
+
+type Command struct {
+	Name, Args, Help string
+	Run              func(ctx context.Context, a *App, args string) error
+}
+
+var errQuit = errors.New("quit")
+
+// Registry lists every slash command. Names are never renamed once shipped.
+func Registry() []Command {
+	return []Command{
+		{"model", "[name]", "switch model (picker if no name)", cmdModel},
+		{"models", "", "list local models", cmdModels},
+		{"pull", "<ref>", "download or update a model, e.g. /pull ai/qwen3:4B", cmdPull},
+		{"rm", "<ref>", "delete a local model", cmdRm},
+		{"effort", "[off|low|med|high]", "how hard the model works", cmdEffort},
+		{"new", "", "start a new chat", cmdNew},
+		{"sessions", "", "list past chats", cmdSessions},
+		{"resume", "<id>", "continue a past chat", cmdResume},
+		{"export", "[last|<id>] [path]", "save a chat as Markdown", cmdExport},
+		{"remember", "<text>", "add a fact about you to memory", cmdRemember},
+		{"forget", "", "remove a fact from memory", cmdForget},
+		{"memory", "", "open USER.md in $EDITOR", cmdMemory},
+		{"reflect", "", "suggest facts to remember from this chat now", cmdReflect},
+		{"system", "[text]", "extra instructions for this chat", cmdSystem},
+		{"think", "[always|auto]", "show the last reasoning, or change how it's shown", cmdThink},
+		{"copy", "", "copy the last answer to the clipboard", cmdCopy},
+		{"incognito", "", "new chat that isn't saved and doesn't use memory", cmdIncognito},
+		{"help", "", "list commands", cmdHelp},
+		{"exit", "", "quit (Ctrl-D also works)", func(context.Context, *App, string) error { return errQuit }},
+	}
+}
+
+// Dispatch runs a slash command. Unique prefixes work; an exact name always wins.
+func Dispatch(ctx context.Context, a *App, line string) (handled, quit bool, err error) {
+	line = strings.TrimSpace(line)
+	if !strings.HasPrefix(line, "/") {
+		return false, false, nil
+	}
+	name, args, _ := strings.Cut(line[1:], " ")
+	args = strings.TrimSpace(args)
+	var matches []Command
+	for _, c := range Registry() {
+		if c.Name == name {
+			matches = []Command{c}
+			break
+		}
+		if strings.HasPrefix(c.Name, name) {
+			matches = append(matches, c)
+		}
+	}
+	switch {
+	case name == "" || len(matches) == 0:
+		return true, false, fmt.Errorf("unknown command /%s — try /help", name)
+	case len(matches) > 1:
+		var names []string
+		for _, m := range matches {
+			names = append(names, "/"+m.Name)
+		}
+		return true, false, fmt.Errorf("ambiguous command /%s: %s", name, strings.Join(names, ", "))
+	}
+	err = matches[0].Run(ctx, a, args)
+	if errors.Is(err, errQuit) {
+		return true, true, nil
+	}
+	return true, false, err
+}
+
+func cmdModel(ctx context.Context, a *App, args string) error {
+	if err := a.RefreshModels(ctx); err != nil {
+		return err
+	}
+	if args == "" {
+		if len(a.Models) == 0 {
+			return errors.New("no models yet — try: /pull ai/qwen3:4B")
+		}
+		id, err := a.Pickers.PickModel(a.Models, a.Sess.Model)
+		if err != nil {
+			return err
+		}
+		args = id
+	}
+	m, err := a.resolveModel(args)
+	if err != nil {
+		return err
+	}
+	caps := a.capsFor(m)
+	a.Sess.SwitchModel(m.ID, caps)
+	a.configure(ctx, m.ID, caps, a.Sess.Effort, false)
+	a.okln("switched to " + m.ID + " · " + chat.Describe(a.Sess.Effort, caps))
+	return nil
+}
+
+func capsLabel(c chat.Caps) string {
+	var p []string
+	if c.Tools {
+		p = append(p, "tools")
+	}
+	if c.Thinking {
+		p = append(p, "thinking")
+	}
+	return strings.Join(p, " · ")
+}
+
+func cmdModels(ctx context.Context, a *App, _ string) error {
+	if err := a.RefreshModels(ctx); err != nil {
+		return err
+	}
+	if len(a.Models) == 0 {
+		a.dimln("no models yet — try: /pull ai/qwen3:4B")
+		return nil
+	}
+	for _, m := range a.Models {
+		mark := "  "
+		if a.Sess != nil && m.ID == a.Sess.Model {
+			mark = "* "
+		}
+		a.printf("%s%-28s %10s %9s  %s\n", mark, m.ID, m.Size, m.Params, a.Term.Dim(capsLabel(a.capsFor(m))))
+	}
+	return nil
+}
+
+func cmdPull(ctx context.Context, a *App, args string) error {
+	if args == "" {
+		return errors.New("usage: /pull <ref>, e.g. /pull ai/qwen3:4B")
+	}
+	layers := map[string][2]int64{}
+	last := time.Time{}
+	err := a.DMR.Pull(ctx, args, func(e dmr.PullEvent) {
+		if e.LayerID != "" {
+			layers[e.LayerID] = [2]int64{e.LayerCurrent, e.LayerSize}
+		}
+		if !a.Term.Rich || e.Type != "progress" || time.Since(last) < 100*time.Millisecond {
+			return
+		}
+		last = time.Now()
+		var cur, tot int64
+		for _, l := range layers {
+			cur += l[0]
+			tot += l[1]
+		}
+		if e.Total > tot {
+			tot = e.Total
+		}
+		a.printf("\r\x1b[K%s", ui.ProgressLine(cur, tot, a.Term.Width()))
+	})
+	if a.Term.Rich {
+		a.printf("\r\x1b[K")
+	}
+	if err != nil {
+		return err
+	}
+	a.okln("pulled " + args)
+	return a.RefreshModels(ctx)
+}
+
+func cmdRm(ctx context.Context, a *App, args string) error {
+	if args == "" {
+		return errors.New("usage: /rm <ref>")
+	}
+	m, err := a.resolveModel(args)
+	if err != nil {
+		return err
+	}
+	if m.ID == a.Sess.Model {
+		return errors.New("that's the model you're using — /model to switch first")
+	}
+	ok, err := a.Pickers.Confirm("Delete " + m.ID + " (" + m.Size + ")?")
+	if err != nil || !ok {
+		return err
+	}
+	if err := a.DMR.Delete(ctx, m.ID); err != nil {
+		return err
+	}
+	a.okln("deleted " + m.ID)
+	return a.RefreshModels(ctx)
+}
+
+func cmdEffort(ctx context.Context, a *App, args string) error {
+	var e chat.Effort
+	var err error
+	if args == "" {
+		e, err = a.Pickers.PickEffort(a.Sess.Effort)
+	} else {
+		e, err = chat.ParseEffort(args)
+	}
+	if err != nil {
+		return err
+	}
+	a.Sess.Effort = e
+	if b, ok := chat.BudgetFor(e); ok && a.Sess.Caps.Thinking {
+		a.dimln(fmt.Sprintf("reloading %s with thinking budget %d…", a.Sess.Model, b))
+		a.configure(ctx, a.Sess.Model, a.Sess.Caps, e, true)
+	}
+	a.okln("effort " + string(e) + " · " + chat.Describe(e, a.Sess.Caps))
+	return nil
+}
+
+func cmdNew(ctx context.Context, a *App, _ string) error {
+	EndSession(ctx, a)
+	if err := a.StartSession(ctx, a.Sess.Model, false); err != nil {
+		return err
+	}
+	a.okln("new chat")
+	return nil
+}
+
+func cmdIncognito(ctx context.Context, a *App, _ string) error {
+	EndSession(ctx, a)
+	if err := a.StartSession(ctx, a.Sess.Model, true); err != nil {
+		return err
+	}
+	a.okln("incognito chat — not saved, no memory")
+	return nil
+}
+
+func cmdSessions(_ context.Context, a *App, _ string) error {
+	ss, err := a.Store.Sessions(20)
+	if err != nil {
+		return err
+	}
+	if len(ss) == 0 {
+		a.dimln("no saved chats yet")
+	}
+	for _, s := range ss {
+		a.printf("%s  %s  %-40s %s\n", a.Term.Accent(s.ID), s.Updated.Format("2006-01-02 15:04"), s.Title, a.Term.Dim(fmt.Sprintf("%d msgs · %s", s.Count, s.Model)))
+	}
+	return nil
+}
+
+func cmdResume(ctx context.Context, a *App, args string) error {
+	if args == "" {
+		ss, err := a.Store.Sessions(20)
+		if err != nil || len(ss) == 0 {
+			return errors.New("no saved chats yet")
+		}
+		items := make([]string, len(ss))
+		for i, s := range ss {
+			items[i] = s.ID + "  " + s.Title
+		}
+		i, err := a.Pickers.PickIndex("Resume which chat?", items)
+		if err != nil {
+			return err
+		}
+		args = ss[i].ID
+	}
+	sess, err := a.Store.Session(args)
+	if err != nil {
+		return err
+	}
+	EndSession(ctx, a)
+	m, err := a.resolveModel(sess.Model)
+	if err != nil { // model gone: keep the current one
+		m, _ = a.resolveModel(a.Sess.Model)
+	}
+	caps := a.capsFor(m)
+	s, err := chat.Resume(a.Store, a.Chat, sess.ID, caps, a.Sess.Effort, a.memoryText())
+	if err != nil {
+		return err
+	}
+	s.SwitchModel(m.ID, caps)
+	a.Sess = s
+	a.configure(ctx, m.ID, caps, s.Effort, false)
+	a.okln(fmt.Sprintf("resumed %s · %d messages", sess.ID, len(s.History)))
+	return nil
+}
+
+func cmdExport(_ context.Context, a *App, args string) error {
+	fields := strings.Fields(args)
+	last, id, path := false, a.Sess.ID, ""
+	for _, f := range fields {
+		switch {
+		case f == "last":
+			last = true
+		case len(f) == 8 && isHex(f):
+			id = f
+		default:
+			path = f
+		}
+	}
+	if id == "" {
+		return errors.New("this is an incognito chat — it isn't saved, so it can't be exported")
+	}
+	sess, err := a.Store.Session(id)
+	if err != nil {
+		return err
+	}
+	msgs, err := a.Store.Messages(id)
+	if err != nil {
+		return err
+	}
+	if len(msgs) == 0 {
+		return errors.New("nothing to export yet")
+	}
+	data := export.Render(sess, msgs)
+	if last {
+		data = export.RenderLast(sess, msgs)
+	}
+	dir := a.Paths.ExportDir
+	if a.Cfg.Export.Dir != "" {
+		dir = a.Cfg.Export.Dir
+	}
+	p, err := export.Write(dir, data, time.Now(), sess.Title, path)
+	if err != nil {
+		return err
+	}
+	a.okln("saved " + p)
+	return nil
+}
+
+func isHex(s string) bool {
+	for _, r := range s {
+		if !strings.ContainsRune("0123456789abcdef", r) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) reloadMemory() {
+	if a.Sess != nil && !a.Sess.Incognito {
+		a.Sess.MemoryText = a.memoryText()
+	}
+}
+
+func cmdRemember(_ context.Context, a *App, args string) error {
+	if args == "" {
+		return errors.New("usage: /remember <something about you>")
+	}
+	if err := a.Mem.Append(args); err != nil {
+		return err
+	}
+	a.reloadMemory()
+	a.okln("remembered")
+	return nil
+}
+
+func cmdForget(_ context.Context, a *App, _ string) error {
+	facts, err := a.Mem.Facts()
+	if err != nil {
+		return err
+	}
+	if len(facts) == 0 {
+		a.dimln("memory is empty")
+		return nil
+	}
+	i, err := a.Pickers.PickIndex("Forget which?", facts)
+	if err != nil {
+		return err
+	}
+	if err := a.Mem.Remove(i); err != nil {
+		return err
+	}
+	a.reloadMemory()
+	a.okln("forgot: " + facts[i])
+	return nil
+}
+
+func cmdMemory(_ context.Context, a *App, _ string) error {
+	editor := a.Getenv("VISUAL")
+	if editor == "" {
+		editor = a.Getenv("EDITOR")
+	}
+	if editor != "" {
+		parts := strings.Fields(editor)
+		if bin, err := exec.LookPath(parts[0]); err == nil {
+			if err := os.MkdirAll(filepath.Dir(a.Mem.Path), 0o700); err != nil {
+				return err
+			}
+			cmd := exec.Command(bin, append(parts[1:], a.Mem.Path)...)
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+			if err := cmd.Run(); err != nil {
+				return fmt.Errorf("editor: %w", err)
+			}
+			a.reloadMemory()
+			a.okln("memory reloaded")
+			return nil
+		}
+	}
+	text, _, err := a.Mem.Load()
+	if err != nil {
+		return err
+	}
+	a.dimln("memory file: " + a.Mem.Path)
+	if strings.TrimSpace(text) == "" {
+		a.dimln("(empty)")
+	} else {
+		a.printf("%s\n", strings.TrimRight(text, "\n"))
+	}
+	a.dimln("no $EDITOR set — use /remember <fact> and /forget, or edit the file directly")
+	return nil
+}
+
+func cmdReflect(ctx context.Context, a *App, _ string) error {
+	return reflect(ctx, a, true)
+}
+
+func cmdSystem(_ context.Context, a *App, args string) error {
+	if args == "" {
+		if a.Sess.System == "" {
+			a.dimln("no extra instructions — /system <text> to add some")
+		} else {
+			a.printf("%s\n", a.Sess.System)
+		}
+		return nil
+	}
+	if args == "clear" {
+		a.Sess.System = ""
+		a.okln("instructions cleared")
+		return nil
+	}
+	a.Sess.System = args
+	a.okln("instructions set for this chat")
+	return nil
+}
+
+func cmdThink(_ context.Context, a *App, args string) error {
+	switch args {
+	case "always":
+		a.ThinkAlways = true
+		a.okln("thinking will stream as it happens")
+	case "auto", "hide":
+		a.ThinkAlways = false
+		a.okln("thinking hidden behind a summary line")
+	case "":
+		if a.LastReasoning == "" {
+			a.dimln("no reasoning from the last answer")
+			return nil
+		}
+		a.printf("%s\n", a.Term.Dim(strings.TrimSpace(a.LastReasoning)))
+	default:
+		return errors.New("usage: /think [always|auto]")
+	}
+	return nil
+}
+
+func lastAnswer(s *chat.Session) string {
+	for i := len(s.History) - 1; i >= 0; i-- {
+		if s.History[i].Role == "assistant" {
+			return s.History[i].Content
+		}
+	}
+	return ""
+}
+
+func cmdCopy(_ context.Context, a *App, _ string) error {
+	text := lastAnswer(a.Sess)
+	if text == "" {
+		return errors.New("nothing to copy yet")
+	}
+	if a.Term.Rich {
+		ui.OSC52(a.Term.Out, text)
+		a.okln("copied (via your terminal)")
+		return nil
+	}
+	for _, tool := range [][]string{{"wl-copy"}, {"xclip", "-selection", "clipboard"}} {
+		if _, err := exec.LookPath(tool[0]); err == nil {
+			cmd := exec.Command(tool[0], tool[1:]...)
+			cmd.Stdin = strings.NewReader(text)
+			if err := cmd.Run(); err == nil {
+				a.okln("copied")
+				return nil
+			}
+		}
+	}
+	return errors.New("no clipboard available here")
+}
+
+func cmdHelp(_ context.Context, a *App, _ string) error {
+	for _, c := range Registry() {
+		a.printf("  %s %s\n", a.Term.Accent(fmt.Sprintf("/%-10s", c.Name)), a.Term.Dim(strings.TrimSpace(c.Args+"  "+c.Help)))
+	}
+	a.dimln(`Ctrl-C stops a reply · Ctrl-D quits · """ starts and ends multi-line input`)
+	return nil
+}
+
+// EndSession offers to remember new facts from the chat that's ending.
+func EndSession(ctx context.Context, a *App) error {
+	return reflect(ctx, a, false)
+}
+
+func reflect(ctx context.Context, a *App, explicit bool) error {
+	s := a.Sess
+	if s == nil || s.Incognito || !a.Cfg.Memory.Enabled || (!a.Cfg.Memory.Reflect && !explicit) {
+		if explicit {
+			return errors.New("memory is off for this chat")
+		}
+		return nil
+	}
+	rm := a.Cfg.Memory.ReflectModel
+	ok, why := memory.ShouldReflect(s.UserTurns, s.Caps, s.Model, rm != "")
+	if !ok {
+		if explicit || why != "session too short" {
+			a.dimln("memory: skipped — " + why)
+		}
+		return nil
+	}
+	model := s.Model
+	if rm != "" {
+		model = rm
+	}
+	existing, _ := a.Mem.Facts()
+	stop := ui.Spinner(a.Term, func() string { return "looking for things worth remembering…" })
+	facts, err := memory.Reflect(ctx, a.Chat, model, s.History, existing)
+	stop()
+	if err != nil {
+		a.dimln("memory: " + err.Error())
+		return nil
+	}
+	if len(facts) == 0 {
+		if explicit {
+			a.dimln("nothing new to remember")
+		}
+		return nil
+	}
+	saved := 0
+	for _, f := range facts {
+		i, err := a.Pickers.PickIndex(fmt.Sprintf("Remember this about you? %q", f), []string{"yes", "no", "edit first"})
+		if err != nil {
+			break
+		}
+		switch i {
+		case 2:
+			if f, err = a.Pickers.EditLine("Edit", f); err != nil || strings.TrimSpace(f) == "" {
+				continue
+			}
+			fallthrough
+		case 0:
+			if a.Mem.Append(f) == nil {
+				saved++
+			}
+		}
+	}
+	if saved > 0 {
+		a.reloadMemory()
+		a.okln(fmt.Sprintf("remembered %d new thing(s) — /memory to review", saved))
+	}
+	return nil
+}
