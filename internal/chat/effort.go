@@ -1,0 +1,88 @@
+package chat
+
+import (
+	"fmt"
+	"strings"
+
+	"burrow/internal/dmr"
+)
+
+// Effort is how hard the model should work. Local models have no single
+// knob for this, so its meaning depends on the model (see ApplyEffort).
+type Effort string
+
+const (
+	Off  Effort = "off"
+	Low  Effort = "low"
+	Med  Effort = "med"
+	High Effort = "high"
+)
+
+func ParseEffort(s string) (Effort, error) {
+	switch e := Effort(strings.ToLower(strings.TrimSpace(s))); e {
+	case Off, Low, Med, High:
+		return e, nil
+	case "medium":
+		return Med, nil
+	}
+	return "", fmt.Errorf("effort must be off, low, med or high (got %q)", s)
+}
+
+type sampling struct {
+	maxTokens int
+	temp      float64
+}
+
+var nonThinking = map[Effort]sampling{
+	Off:  {512, 0.3},
+	Low:  {512, 0.3},
+	Med:  {1536, 0.6},
+	High: {4096, 0.8},
+}
+
+// ApplyEffort sets the per-request fields for e.
+// Thinking models: toggle thinking (the budget is set via BudgetFor + Configure).
+// Other models: answer length and temperature.
+func ApplyEffort(req *dmr.ChatRequest, e Effort, c Caps) {
+	if c.Thinking {
+		req.ChatTemplateKwargs = map[string]any{"enable_thinking": e != Off}
+		return
+	}
+	s := nonThinking[e]
+	if s.maxTokens == 0 {
+		s = nonThinking[Med]
+	}
+	req.MaxTokens = s.maxTokens
+	t := s.temp
+	req.Temperature = &t
+}
+
+// BudgetFor is the llama.cpp reasoning budget for a thinking model.
+func BudgetFor(e Effort) (int, bool) {
+	switch e {
+	case Low:
+		return 512, true
+	case Med:
+		return 2048, true
+	case High:
+		return -1, true
+	}
+	return 0, false
+}
+
+// Describe says what e means for this model, for the status bar.
+func Describe(e Effort, c Caps) string {
+	if c.Thinking {
+		b, ok := BudgetFor(e)
+		switch {
+		case !ok:
+			return "thinking off"
+		case b < 0:
+			return "thinking · no budget limit"
+		default:
+			return fmt.Sprintf("thinking · budget %d", b)
+		}
+	}
+	s := nonThinking[e]
+	return fmt.Sprintf("≈%d tokens · temp %.1f", s.maxTokens, s.temp)
+}
