@@ -99,7 +99,7 @@ var transcript = []dmr.Message{{Role: "user", Content: "I'm on Fedora learning G
 
 func TestReflectParsesWrappedJSON(t *testing.T) {
 	f := &fake{out: "Sure!\n```json\n{\"facts\":[\"Uses Fedora\",\"Learning Go\",\"x\",\"y\"]}\n```"}
-	facts, err := Reflect(context.Background(), f, "ai/qwen3", transcript, nil)
+	facts, err := Reflect(context.Background(), f, "ai/qwen3", transcript, nil, 8192)
 	require(t, err == nil && len(facts) == 3 && facts[0] == "Uses Fedora", facts, err)
 	require(t, f.got.Model == "ai/qwen3" && f.got.ChatTemplateKwargs["enable_thinking"] == false &&
 		f.got.MaxTokens == 300 && *f.got.Temperature == 0.2, f.got)
@@ -107,13 +107,13 @@ func TestReflectParsesWrappedJSON(t *testing.T) {
 }
 
 func TestReflectGarbageReturnsNil(t *testing.T) {
-	facts, err := Reflect(context.Background(), &fake{out: "I don't know"}, "m", transcript, nil)
+	facts, err := Reflect(context.Background(), &fake{out: "I don't know"}, "m", transcript, nil, 8192)
 	require(t, err == nil && facts == nil, facts, err)
 }
 
 func TestReflectDropsExisting(t *testing.T) {
 	f := &fake{out: `{"facts":["uses fedora","  ","Likes tea"]}`}
-	facts, _ := Reflect(context.Background(), f, "m", transcript, []string{"Uses Fedora"})
+	facts, _ := Reflect(context.Background(), f, "m", transcript, []string{"Uses Fedora"}, 8192)
 	require(t, len(facts) == 1 && facts[0] == "Likes tea", facts)
 }
 
@@ -121,4 +121,27 @@ func TestReflectAllowedForQwenInstruct(t *testing.T) {
 	id := "docker.io/ai/qwen3:4b-instruct-2507"
 	ok, why := ShouldReflect(3, chat.CapsFor(dmr.Model{ID: id}, nil, 8192), id, false)
 	require(t, ok, why)
+}
+
+func TestReflectTrimsTranscript(t *testing.T) {
+	var tr []dmr.Message
+	for i := 0; i < 40; i++ {
+		role := "user"
+		if i%2 == 1 {
+			role = "assistant"
+		}
+		tr = append(tr, dmr.Message{Role: role, Content: strings.Repeat("x", 1000)})
+	}
+	tr[39].Content = "LAST-MESSAGE " + tr[39].Content[13:]
+	f := &fake{out: `{"facts":[]}`}
+	_, err := Reflect(context.Background(), f, "m", tr, nil, 8192)
+	require(t, err == nil, err)
+	c := f.got.Messages[0].Content
+	require(t, len(c) <= 8192*50/100*3 && strings.Contains(c, "LAST-MESSAGE"), len(c))
+}
+
+func TestReflectHugeLastMessageIsCut(t *testing.T) {
+	f := &fake{out: `{"facts":[]}`}
+	Reflect(context.Background(), f, "m", []dmr.Message{{Role: "user", Content: strings.Repeat("y", 50000)}}, nil, 8192)
+	require(t, len(f.got.Messages[0].Content) <= 8192*50/100*3, len(f.got.Messages[0].Content))
 }

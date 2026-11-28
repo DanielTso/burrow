@@ -3,9 +3,12 @@ package repl
 import (
 	"context"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"burrow/internal/config"
+	"burrow/internal/dmr"
 )
 
 func TestStartDoesNotOverrideRunnerContext(t *testing.T) {
@@ -72,4 +75,29 @@ func TestDiscoveryMissingIsQuiet(t *testing.T) {
 	a, out := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/smollm2", f, nil)
 	require(t, out.Len() == 0 && a.Sess.Caps.Context == 8192, out.String(), a.Sess.Caps.Context)
 	require(t, len(f.postList()) == 0, f.postList())
+}
+
+// blockChat never answers until its request is cancelled.
+type blockChat struct{}
+
+func (blockChat) Stream(ctx context.Context, _ dmr.ChatRequest, _ func(dmr.Delta)) (dmr.Usage, error) {
+	<-ctx.Done()
+	return dmr.Usage{}, ctx.Err()
+}
+
+func TestEndSessionCtrlCSkips(t *testing.T) {
+	a, out := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/qwen3:4b", &fakeRunner{}, nil)
+	a.Chat = blockChat{}
+	a.Sess.UserTurns = 3
+	a.Sess.History = []dmr.Message{{Role: "user", Content: "I use Fedora"}, {Role: "assistant", Content: "ok"}}
+	done := make(chan error, 1)
+	go func() { done <- EndSession(context.Background(), a) }()
+	time.Sleep(200 * time.Millisecond)
+	syscall.Kill(syscall.Getpid(), syscall.SIGINT)
+	select {
+	case err := <-done:
+		require(t, err == nil && strings.Contains(out.String(), "(skipped)"), err, out.String())
+	case <-time.After(2 * time.Second):
+		t.Fatal("Ctrl-C did not skip reflection")
+	}
 }

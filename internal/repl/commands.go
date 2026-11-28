@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"time"
@@ -520,10 +521,21 @@ func reflect(ctx context.Context, a *App, explicit bool) error {
 	if rm != "" {
 		model = rm
 	}
+	window := s.Caps.Context
+	if rm != "" { // another model: its window is unknown, so stay small
+		window = min(window, fallbackContext)
+	}
+	// Ctrl-C skips this (it runs on the way out, so it must never trap the user).
+	rctx, stopSig := signal.NotifyContext(ctx, os.Interrupt)
+	defer stopSig()
 	existing, _ := a.Mem.Facts()
 	stop := ui.Spinner(a.Term, func() string { return "looking for things worth remembering…" })
-	facts, err := memory.Reflect(ctx, a.Chat, model, s.History, existing)
+	facts, err := memory.Reflect(rctx, a.Chat, model, s.History, existing, window)
 	stop()
+	if rctx.Err() != nil && ctx.Err() == nil {
+		a.dimln("(skipped)")
+		return nil
+	}
 	if err != nil {
 		a.dimln("memory: " + err.Error())
 		return nil
@@ -537,7 +549,8 @@ func reflect(ctx context.Context, a *App, explicit bool) error {
 	saved := 0
 	for _, f := range facts {
 		i, err := a.Pickers.PickIndex(fmt.Sprintf("Remember this about you? %q", f), []string{"yes", "no", "edit first"})
-		if err != nil {
+		if err != nil || rctx.Err() != nil {
+			a.dimln("(skipped)")
 			break
 		}
 		switch i {

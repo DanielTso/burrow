@@ -38,15 +38,29 @@ Conversation:
 %s`
 
 // Reflect asks model for up to 3 new facts. Unusable output yields nil, nil:
-// a bad suggestion is never worth an error message.
-func Reflect(ctx context.Context, cl chat.Chatter, model string, transcript []dmr.Message, existing []string) ([]string, error) {
-	var conv strings.Builder
-	for _, m := range transcript {
-		fmt.Fprintf(&conv, "%s: %s\n", m.Role, m.Content)
-	}
+// a bad suggestion is never worth an error message. Only the newest part of
+// the transcript that fits in half of window is sent.
+func Reflect(ctx context.Context, cl chat.Chatter, model string, transcript []dmr.Message, existing []string, window int) ([]string, error) {
 	known := "(nothing yet)"
 	if len(existing) > 0 {
 		known = "- " + strings.Join(existing, "\n- ")
+	}
+	budget := (window*50/100-300)*3 - len(reflectPrompt) - len(known) // in characters
+	var lines []string
+	for i := len(transcript) - 1; i >= 0; i-- {
+		l := fmt.Sprintf("%s: %s\n", transcript[i].Role, transcript[i].Content)
+		if len(l) > budget {
+			if len(lines) == 0 && budget > 0 { // always keep the newest message, cut to fit
+				lines = append(lines, l[:budget])
+			}
+			break
+		}
+		budget -= len(l)
+		lines = append(lines, l)
+	}
+	var conv strings.Builder
+	for i := len(lines) - 1; i >= 0; i-- {
+		conv.WriteString(lines[i])
 	}
 	t := 0.2
 	req := dmr.ChatRequest{
