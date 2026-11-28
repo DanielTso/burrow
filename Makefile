@@ -1,0 +1,22 @@
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+LDFLAGS := -s -w -X main.version=$(VERSION)
+
+.PHONY: build test vet vuln install integration
+
+build:
+	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o burrow ./cmd/burrow
+
+test:
+	go test ./...
+
+vet:
+	go vet ./...
+
+vuln:
+	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+install: build
+	install -Dm755 burrow $(HOME)/.local/bin/burrow
+
+integration:
+	go test -tags integration -count=1 ./test/...
