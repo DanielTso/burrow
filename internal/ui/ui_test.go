@@ -130,6 +130,12 @@ func TestStatusBarPlainText(t *testing.T) {
 	require(t, s == "qwen3:4B · thinking · budget 2048 · memory on · /home/u/proj", s)
 }
 
+func TestGlamourRendersRealMarkdown(t *testing.T) {
+	r := GlamourRenderer("dark", func() int { return 80 })
+	out, err := r("Use **du**:\n\n```sh\ndu -ah . | sort -rh\n```\n")
+	require(t, err == nil && strings.Contains(out, "du -ah") && strings.Contains(out, "\x1b["), out, err)
+}
+
 func TestStyleFromEnv(t *testing.T) {
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 	require(t, styleFromEnv(env(nil)) == "dark")

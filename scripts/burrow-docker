@@ -1,0 +1,12 @@
+#!/bin/sh
+# Run burrow from its Docker image, keeping memory, chats and exports in ~/.burrow.
+# --network host lets the container reach Model Runner on localhost:12434.
+set -eu
+mkdir -p "$HOME/.burrow"
+tty_flags="-i"
+[ -t 0 ] && [ -t 1 ] && tty_flags="-it"
+exec docker run --rm $tty_flags --network host \
+  --user "$(id -u):$(id -g)" \
+  -e TERM -e COLORFGBG -e GLAMOUR_STYLE \
+  -v "$HOME/.burrow:/data" \
+  "${BURROW_IMAGE:-burrow:latest}" "$@"
