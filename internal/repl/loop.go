@@ -189,6 +189,9 @@ func (a *App) turn(ctx context.Context, text string) {
 	if reply.Interrupted && err == nil {
 		a.dimln("(stopped)")
 	}
+	if reply.CutOff {
+		a.dimln("✂ reply hit the length limit")
+	}
 	if reply.Trimmed > 0 {
 		a.dimln(fmt.Sprintf("↺ trimmed %d old messages to fit %s's %dk context", reply.Trimmed, shortName(a.Sess.Model), a.Sess.Caps.Context/1024))
 	}
@@ -197,7 +200,11 @@ func (a *App) turn(ctx context.Context, text string) {
 		return
 	}
 	if a.Term.Rich {
-		a.dimln(fmt.Sprintf("%.1fs · %d tokens", time.Since(start).Seconds(), reply.Usage.CompletionTokens))
+		stats := fmt.Sprintf("%.1fs · %d tokens", time.Since(start).Seconds(), reply.Usage.CompletionTokens)
+		if reply.Usage.CachedTokens > 0 {
+			stats += fmt.Sprintf(" · %d cached", reply.Usage.CachedTokens)
+		}
+		a.dimln(stats)
 	}
 }
 

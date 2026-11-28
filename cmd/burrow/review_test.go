@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -97,4 +99,21 @@ func TestOneShotDiagnosticsOnStderr(t *testing.T) {
 	var out, errb bytes.Buffer
 	code := run([]string{"-p", "hi", "-m", "ai/smollm2", "--url", srv.URL}, strings.NewReader(""), &out, &errb, env(t))
 	require(t, code == 0 && out.String() == "Hello\n" && strings.Contains(errb.String(), "couldn't configure"), code, out.String(), errb.String())
+}
+
+func TestOneShotCountsSystemAndMemory(t *testing.T) {
+	srv := fakeDMR(t, nil)
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, "memory"), 0o755)
+	os.WriteFile(filepath.Join(home, "config.toml"), []byte("[models.\"ai/smollm2\"]\ncontext = 1024\n[memory]\nmax_tokens = 5000\n"), 0o644)
+	os.WriteFile(filepath.Join(home, "memory", "USER.md"), []byte(strings.Repeat("- likes Go a lot\n", 125)), 0o644) // ~2,000 chars
+	e := func(k string) string {
+		if k == "BURROW_HOME" {
+			return home
+		}
+		return ""
+	}
+	var out, errb bytes.Buffer
+	code := run([]string{"-p", strings.Repeat("q", 900), "-m", "ai/smollm2", "--url", srv.URL}, strings.NewReader(""), &out, &errb, e)
+	require(t, code == 2 && strings.Contains(errb.String(), "context is 1024"), code, errb.String())
 }

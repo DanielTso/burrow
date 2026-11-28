@@ -34,9 +34,14 @@ type Delta struct {
 	Content, Reasoning string
 }
 
+// Usage is what the server reported about a reply. The last three fields
+// come from llama.cpp's timings and finish_reason, not the usage object.
 type Usage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
+	PromptTokens     int     `json:"prompt_tokens"`
+	CompletionTokens int     `json:"completion_tokens"`
+	CachedTokens     int     `json:"-"` // prompt tokens reused from the cache
+	GenPerSec        float64 `json:"-"`
+	FinishReason     string  `json:"-"` // "stop", "length", ...
 }
 
 type chunk struct {
@@ -45,8 +50,39 @@ type chunk struct {
 			Content          string `json:"content"`
 			ReasoningContent string `json:"reasoning_content"`
 		} `json:"delta"`
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
-	Usage *Usage `json:"usage"`
+	Usage   *Usage `json:"usage"`
+	Timings *struct {
+		CacheN             int     `json:"cache_n"`
+		PredictedPerSecond float64 `json:"predicted_per_second"`
+	} `json:"timings"`
+	Error json.RawMessage `json:"error"`
+}
+
+// runnerError turns a message from Model Runner into an error, marking the
+// "context is full" kind so callers can trim and retry.
+func runnerError(msg, suffix string) error {
+	l := strings.ToLower(msg)
+	if strings.Contains(l, "context") && strings.Contains(l, "exceed") {
+		return fmt.Errorf("%w: Model Runner: %s%s", ErrContextExceeded, msg, suffix)
+	}
+	return fmt.Errorf("Model Runner: %s%s", msg, suffix)
+}
+
+// errorText reads an "error" value that is either a string or {"message":...}.
+func errorText(raw json.RawMessage) string {
+	var str string
+	if json.Unmarshal(raw, &str) == nil {
+		return str
+	}
+	var obj struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(raw, &obj) == nil && obj.Message != "" {
+		return obj.Message
+	}
+	return strings.TrimSpace(string(raw))
 }
 
 // Stream sends a chat request and calls onDelta for each piece as it arrives.
@@ -81,10 +117,19 @@ func (c *Client) Stream(ctx context.Context, req ChatRequest, onDelta func(Delta
 		if err := json.Unmarshal([]byte(data), &ch); err != nil {
 			return usage, fmt.Errorf("model runner sent bad stream data: %w", err)
 		}
+		if len(ch.Error) > 0 && string(ch.Error) != "null" {
+			return usage, runnerError(errorText(ch.Error), "")
+		}
 		if ch.Usage != nil {
-			usage = *ch.Usage
+			usage.PromptTokens, usage.CompletionTokens = ch.Usage.PromptTokens, ch.Usage.CompletionTokens
+		}
+		if ch.Timings != nil {
+			usage.CachedTokens, usage.GenPerSec = ch.Timings.CacheN, ch.Timings.PredictedPerSecond
 		}
 		for _, choice := range ch.Choices {
+			if choice.FinishReason != "" {
+				usage.FinishReason = choice.FinishReason
+			}
 			d := Delta{Content: choice.Delta.Content, Reasoning: choice.Delta.ReasoningContent}
 			if d.Content != "" || d.Reasoning != "" {
 				onDelta(d)

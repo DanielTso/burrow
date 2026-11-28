@@ -107,24 +107,6 @@ func msgs(n, size int) []dmr.Message {
 	return out
 }
 
-func TestTrimNoopWhenFits(t *testing.T) {
-	kept, dropped := Trim("sys", msgs(3, 10), 8192)
-	require(t, dropped == 0 && len(kept) == 3)
-}
-
-func TestTrimDropsOldestKeepsLast(t *testing.T) {
-	h := msgs(5, 80) // u a u a u ; 400 chars = 100 tokens > 85
-	h[4].Content = "LAST" + h[4].Content[4:]
-	kept, dropped := Trim("", h, 100)
-	require(t, dropped > 0 && dropped%2 == 0, dropped)
-	require(t, kept[len(kept)-1].Content == h[4].Content && kept[0].Role == "user", kept)
-}
-
-func TestTrimNeverDropsLastUser(t *testing.T) {
-	kept, _ := Trim("", msgs(1, 10000), 100)
-	require(t, len(kept) == 1)
-}
-
 // --- session ---
 
 type fakeChat struct {

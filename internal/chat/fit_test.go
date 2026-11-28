@@ -1,0 +1,145 @@
+package chat
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+
+	"burrow/internal/dmr"
+	"burrow/internal/store"
+)
+
+type step struct {
+	usage   dmr.Usage
+	err     error
+	content string
+}
+
+// scriptChat answers each request with the next step (the last one repeats).
+type scriptChat struct {
+	steps []step
+	got   []dmr.ChatRequest
+}
+
+func (f *scriptChat) Stream(ctx context.Context, r dmr.ChatRequest, on func(dmr.Delta)) (dmr.Usage, error) {
+	f.got = append(f.got, r)
+	st := f.steps[min(len(f.got)-1, len(f.steps)-1)]
+	if st.content != "" {
+		on(dmr.Delta{Content: st.content})
+	}
+	return st.usage, st.err
+}
+
+func reqTokens(r dmr.ChatRequest) int {
+	n := 0
+	for _, m := range r.Messages {
+		n += len(m.Content)
+	}
+	return EstimateTokens(strings.Repeat("x", n))
+}
+
+func send(t *testing.T, s *Session, text string) Reply {
+	t.Helper()
+	r, err := s.Send(context.Background(), text, func(dmr.Delta) {})
+	require(t, err == nil, err)
+	return r
+}
+
+func TestFitUsesServerCount(t *testing.T) {
+	fc := &scriptChat{steps: []step{{content: "ok", usage: dmr.Usage{PromptTokens: 5000, CompletionTokens: 200}}}}
+	s, _ := NewSession(nil, fc, "m", Caps{Context: 8192}, High, "", true)
+	send(t, s, "hi")
+	send(t, s, strings.Repeat("y", 300))
+	r := fc.got[1]
+	require(t, len(r.Messages) == 4, len(r.Messages))
+	require(t, r.MaxTokens == 2828, r.MaxTokens)
+}
+
+func TestFitTrimsInOneBigStep(t *testing.T) {
+	fc := &scriptChat{steps: []step{
+		{content: "ok", usage: dmr.Usage{PromptTokens: 6400, CompletionTokens: 100}},
+		{content: "ok", usage: dmr.Usage{PromptTokens: 3000, CompletionTokens: 100}},
+	}}
+	s, _ := NewSession(nil, fc, "m", Caps{Context: 8192}, Med, "", true)
+	s.History = msgs(20, 900)
+	r1 := send(t, s, "one")
+	require(t, r1.Trimmed == 0 && len(fc.got[0].Messages) == 22, r1.Trimmed, len(fc.got[0].Messages))
+	r2 := send(t, s, "two")
+	require(t, r2.Trimmed > 0, r2.Trimmed)
+	require(t, reqTokens(fc.got[1]) <= 8192*40/100, reqTokens(fc.got[1]))
+	require(t, fc.got[1].Messages[1].Role == "user", fc.got[1].Messages[1]) // TestFitDropsWholeTurns, below, too
+	r3 := send(t, s, "three")
+	require(t, r3.Trimmed == 0 && fc.got[2].Messages[1] == fc.got[1].Messages[1], r3.Trimmed)
+}
+
+func TestFitDropsWholeTurns(t *testing.T) {
+	fc := &scriptChat{steps: []step{{content: "ok"}}}
+	s, _ := NewSession(nil, fc, "m", Caps{Context: 8192}, Med, "", true)
+	s.History = msgs(40, 1000) // ~13k tokens
+	r := send(t, s, "now")
+	require(t, r.Trimmed > 0 && r.Trimmed%2 == 0, r.Trimmed)
+	m := fc.got[0].Messages
+	require(t, m[1].Role == "user" && m[len(m)-1].Content == "now", m[1].Role)
+}
+
+func TestFitRecomputesAfterSystemChange(t *testing.T) {
+	fc := &scriptChat{steps: []step{{content: "ok", usage: dmr.Usage{PromptTokens: 50, CompletionTokens: 10}}}}
+	s, _ := NewSession(nil, fc, "m", Caps{Context: 8192}, Med, "", true)
+	s.History = msgs(10, 300)
+	send(t, s, "a")
+	s.System = strings.Repeat("z", 30000)
+	r := send(t, s, "b")
+	require(t, r.Trimmed > 0, "a /system change must not reuse the old server count")
+}
+
+func TestFitResumedSessionTrims(t *testing.T) {
+	st := newStore(t)
+	id, err := st.NewSession("m")
+	require(t, err == nil, err)
+	for i, m := range msgs(36, 1000) { // ~12k tokens
+		require(t, st.AddMessage(id, store.StoredMessage{Role: m.Role, Content: fmt.Sprint(i) + m.Content, Model: "m"}) == nil)
+	}
+	fc := &scriptChat{steps: []step{{content: "ok"}}}
+	s, err := Resume(st, fc, id, Caps{Context: 8192}, Med, "")
+	require(t, err == nil, err)
+	send(t, s, "again")
+	require(t, reqTokens(fc.got[0]) <= 8192*40/100, reqTokens(fc.got[0]))
+}
+
+func TestFitAfterSwitchToSmallerWindow(t *testing.T) {
+	fc := &scriptChat{steps: []step{{content: "ok", usage: dmr.Usage{PromptTokens: 20000, CompletionTokens: 100}}}}
+	s, _ := NewSession(nil, fc, "big", Caps{Context: 32768}, Med, "", true)
+	s.History = msgs(40, 1500) // ~20k tokens
+	r := send(t, s, "one")
+	require(t, r.Trimmed == 0, r.Trimmed)
+	s.SwitchModel("small", Caps{Context: 8192})
+	r = send(t, s, "two")
+	require(t, r.Trimmed > 0 && reqTokens(fc.got[1]) <= 8192*40/100, r.Trimmed, reqTokens(fc.got[1]))
+}
+
+func TestContextExceededRetriesOnce(t *testing.T) {
+	fc := &scriptChat{steps: []step{
+		{err: fmt.Errorf("model runner: too long: %w", dmr.ErrContextExceeded)},
+		{content: "ok"},
+	}}
+	s, _ := NewSession(nil, fc, "m", Caps{Context: 8192}, Med, "", true)
+	s.History = msgs(6, 100)
+	r, err := s.Send(context.Background(), "q", func(dmr.Delta) {})
+	require(t, err == nil && r.Content == "ok", r, err)
+	require(t, len(fc.got) == 2 && len(fc.got[1].Messages) < len(fc.got[0].Messages), len(fc.got))
+}
+
+func TestContextExceededTwiceReturnsError(t *testing.T) {
+	fc := &scriptChat{steps: []step{{err: fmt.Errorf("x: %w", dmr.ErrContextExceeded)}}}
+	s, _ := NewSession(nil, fc, "m", Caps{Context: 8192}, Med, "", true)
+	s.History = msgs(6, 100)
+	_, err := s.Send(context.Background(), "q", func(dmr.Delta) {})
+	require(t, err != nil && len(fc.got) == 2 && len(s.History) == 6, err, len(fc.got))
+}
+
+func TestCutOffFlag(t *testing.T) {
+	fc := &scriptChat{steps: []step{{content: "ok", usage: dmr.Usage{FinishReason: "length"}}}}
+	s, _ := NewSession(nil, fc, "m", Caps{Context: 8192}, Med, "", true)
+	require(t, send(t, s, "q").CutOff)
+}

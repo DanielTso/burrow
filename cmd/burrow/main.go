@@ -183,9 +183,11 @@ func oneShotRun(ctx context.Context, a *repl.App, prompt string, stdin io.Reader
 		fmt.Fprintln(stderr, "burrow: nothing to ask — use -p \"question\" or pipe text in")
 		return 2
 	}
-	if n := chat.EstimateTokens(text); n > ctxWin*85/100 {
+	// The system prompt and memory are sent too, and the reply needs room.
+	room := ctxWin - 256
+	if n := chat.EstimateTokens(chat.BuildSystem(chat.BaseSystem, a.Sess.MemoryText, a.Sess.System) + text); n > room {
 		fmt.Fprintf(stderr, "burrow: input is ~%d tokens or more; %s context is %d, about %d of it for input (set [models.%q] context or split the input)\n",
-			n, a.Sess.Model, ctxWin, ctxWin*85/100, a.Sess.Model)
+			n, a.Sess.Model, ctxWin, room, a.Sess.Model)
 		return 2
 	}
 	var last byte

@@ -31,6 +31,14 @@ type Session struct {
 
 	store *store.Store
 	cl    Chatter
+
+	// The prompt is History[start:]. start only moves forward, in one big
+	// step when the chat gets full, so the prefix llama.cpp has cached stays
+	// the same from one request to the next.
+	start      int
+	lastTotal  int // server's prompt+completion tokens for the last reply
+	lastSystem string
+	lastWindow int
 }
 
 // Reply is the result of one Send.
@@ -38,7 +46,8 @@ type Reply struct {
 	Content, Reasoning string
 	Usage              dmr.Usage
 	Interrupted        bool
-	Trimmed            int // old messages not sent to fit the context window
+	CutOff             bool // the reply hit the length limit
+	Trimmed            int  // old messages dropped by this send to fit the context window
 }
 
 // NewSession starts a conversation. Incognito sessions are never written to the store.
@@ -91,29 +100,60 @@ func BuildSystem(base, memoryText, extra string) string {
 	return b.String()
 }
 
-// EstimateTokens is the v1 token estimate: characters / 4.
-func EstimateTokens(s string) int { return len(s) / 4 }
+// EstimateTokens is a deliberately high token estimate: characters / 3.
+func EstimateTokens(s string) int { return (len(s) + 2) / 3 }
 
-// Trim drops the oldest messages (two at a time, a user turn and its reply)
-// until the estimate fits in 85% of window. The newest message is always kept.
-func Trim(system string, hist []dmr.Message, window int) ([]dmr.Message, int) {
-	limit := window * 85 / 100
-	total := len(system)
-	for _, m := range hist {
-		total += len(m.Content)
+const replyFloor, slack = 256, 64
+
+func (s *Session) estimate(system string) int {
+	n := len(system)
+	for _, m := range s.History[s.start:] {
+		n += len(m.Content)
 	}
-	start := 0
-	for total/4 > limit && len(hist)-start > 1 {
-		n := 2
-		if len(hist)-start-n < 1 {
-			n = len(hist) - start - 1
-		}
-		for i := 0; i < n; i++ {
-			total -= len(hist[start+i].Content)
-		}
-		start += n
+	return (n + 2) / 3
+}
+
+// fit picks the messages to send and the room left for the reply. The input
+// size comes from the server's count for the last reply when that is still
+// valid, else from the estimate. Past 75% of the window (or with too little
+// room for a reply) it drops whole old turns down to 40% in one step.
+func (s *Session) fit(system, user string) (msgs []dmr.Message, maxTokens, dropped int) {
+	w := s.Caps.Context
+	input := s.estimate(system)
+	if s.lastTotal > 0 && system == s.lastSystem && w == s.lastWindow {
+		input = s.lastTotal + EstimateTokens(user)
 	}
-	return hist[start:], start
+	if input > w*75/100 || w-input-slack < replyFloor {
+		dropped = s.trim(system, false)
+		input = s.estimate(system)
+	}
+	return s.messages(system), max(w-input-slack, 1), dropped
+}
+
+func (s *Session) messages(system string) []dmr.Message {
+	return append([]dmr.Message{{Role: "system", Content: system}}, s.History[s.start:]...)
+}
+
+// trim advances start by whole turns (to the next user message) until the
+// estimate is at most 40% of the window, never past the newest message.
+// atLeastOne drops a turn even when the estimate already fits.
+func (s *Session) trim(system string, atLeastOne bool) int {
+	before := s.start
+	for atLeastOne || s.estimate(system) > s.Caps.Context*40/100 {
+		next := -1
+		for i := s.start + 1; i < len(s.History); i++ {
+			if s.History[i].Role == "user" {
+				next = i
+				break
+			}
+		}
+		if next < 0 {
+			break
+		}
+		s.start, atLeastOne = next, false
+	}
+	s.lastTotal = 0
+	return s.start - before
 }
 
 // Send adds the user's message, streams the reply, and saves both.
@@ -124,20 +164,39 @@ func (s *Session) Send(ctx context.Context, user string, onDelta func(dmr.Delta)
 	s.History = append(s.History, dmr.Message{Role: "user", Content: user})
 
 	system := BuildSystem(BaseSystem, s.MemoryText, s.System)
-	kept, dropped := Trim(system, s.History, s.Caps.Context)
-	req := dmr.ChatRequest{Model: s.Model, Messages: append([]dmr.Message{{Role: "system", Content: system}}, kept...)}
-	ApplyEffort(&req, s.Effort, s.Caps)
+	msgs, room, dropped := s.fit(system, user)
 
 	var content, reasoning strings.Builder
-	usage, err := s.cl.Stream(ctx, req, func(d dmr.Delta) {
-		content.WriteString(d.Content)
-		reasoning.WriteString(d.Reasoning)
-		onDelta(d)
-	})
-	r := Reply{Content: content.String(), Reasoning: reasoning.String(), Usage: usage, Trimmed: dropped}
+	stream := func() (dmr.Usage, error) {
+		req := dmr.ChatRequest{Model: s.Model, Messages: msgs}
+		ApplyEffort(&req, s.Effort, s.Caps)
+		if req.MaxTokens == 0 || room < req.MaxTokens {
+			req.MaxTokens = room
+		}
+		return s.cl.Stream(ctx, req, func(d dmr.Delta) {
+			content.WriteString(d.Content)
+			reasoning.WriteString(d.Reasoning)
+			onDelta(d)
+		})
+	}
+	usage, err := stream()
+	if errors.Is(err, dmr.ErrContextExceeded) && content.Len() == 0 && reasoning.Len() == 0 {
+		// Our estimate was off: drop more and try once more.
+		dropped += s.trim(system, true)
+		msgs, room = s.messages(system), max(s.Caps.Context-s.estimate(system)-slack, 1)
+		usage, err = stream()
+	}
+	r := Reply{Content: content.String(), Reasoning: reasoning.String(), Usage: usage, Trimmed: dropped,
+		CutOff: usage.FinishReason == "length"}
+	if err == nil && usage.PromptTokens > 0 {
+		s.lastTotal, s.lastSystem, s.lastWindow = usage.PromptTokens+usage.CompletionTokens, system, s.Caps.Context
+	} else {
+		s.lastTotal = 0
+	}
+	generated := content.Len() > 0 || reasoning.Len() > 0
 	switch {
 	case err == nil:
-	case errors.Is(err, context.Canceled), errors.Is(err, dmr.ErrStreamInterrupted):
+	case errors.Is(err, context.Canceled), errors.Is(err, dmr.ErrStreamInterrupted), generated:
 		r.Interrupted = true
 		if errors.Is(err, context.Canceled) {
 			err = nil
