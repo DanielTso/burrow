@@ -28,6 +28,9 @@ type Session struct {
 	History    []dmr.Message
 	Incognito  bool
 	UserTurns  int
+	Warn       func(string) // told once if saving fails; nil = quiet
+
+	warned bool
 
 	store *store.Store
 	cl    Chatter
@@ -50,17 +53,11 @@ type Reply struct {
 	Trimmed            int  // old messages dropped by this send to fit the context window
 }
 
-// NewSession starts a conversation. Incognito sessions are never written to the store.
+// NewSession starts a conversation. Its store row is created by the first
+// saved message, so a chat that never starts leaves nothing behind.
+// Incognito sessions are never written to the store.
 func NewSession(st *store.Store, cl Chatter, model string, caps Caps, eff Effort, memoryText string, incognito bool) (*Session, error) {
-	s := &Session{Model: model, Caps: caps, Effort: eff, MemoryText: memoryText, Incognito: incognito, store: st, cl: cl}
-	if !incognito && st != nil {
-		id, err := st.NewSession(model)
-		if err != nil {
-			return nil, err
-		}
-		s.ID = id
-	}
-	return s, nil
+	return &Session{Model: model, Caps: caps, Effort: eff, MemoryText: memoryText, Incognito: incognito, store: st, cl: cl}, nil
 }
 
 // Resume reopens a stored session with its history.
@@ -216,8 +213,18 @@ func (s *Session) Send(ctx context.Context, user string, onDelta func(dmr.Delta)
 }
 
 func (s *Session) save(m store.StoredMessage) {
-	if s.Incognito || s.store == nil || s.ID == "" {
+	if s.Incognito || s.store == nil {
 		return
 	}
-	_ = s.store.AddMessage(s.ID, m) // a failed save must not break the chat
+	err := error(nil)
+	if s.ID == "" {
+		s.ID, err = s.store.NewSession(s.Model)
+	}
+	if err == nil {
+		err = s.store.AddMessage(s.ID, m)
+	}
+	if err != nil && !s.warned && s.Warn != nil { // a failed save must not break the chat
+		s.warned = true
+		s.Warn("couldn't save this chat: " + err.Error())
+	}
 }

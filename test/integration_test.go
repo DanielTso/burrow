@@ -65,3 +65,11 @@ func TestRealStream(t *testing.T) {
 		t.Log("note: DMR returned no usage numbers")
 	}
 }
+
+func TestRealContextSize(t *testing.T) {
+	c := client(t)
+	n, err := c.ContextSize(context.Background(), model)
+	if err != nil || n != 8192 { // TestRealConfigureContext leaves it at 8192
+		t.Fatal(n, err)
+	}
+}

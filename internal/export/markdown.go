@@ -105,6 +105,13 @@ func Slug(title string) string {
 // Write saves data as dir/YYYY-MM-DD-<slug>.md, adding -2, -3… instead of
 // overwriting. explicitPath, when set, is used as-is.
 func Write(dir string, data []byte, date time.Time, title, explicitPath string) (string, error) {
+	if explicitPath == "~" || strings.HasPrefix(explicitPath, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		explicitPath = filepath.Join(home, strings.TrimPrefix(explicitPath, "~"))
+	}
 	if explicitPath != "" {
 		if err := os.MkdirAll(filepath.Dir(explicitPath), 0o700); err != nil {
 			return "", err

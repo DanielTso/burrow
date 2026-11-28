@@ -105,3 +105,20 @@ func TestWriteExplicitPath(t *testing.T) {
 	got, err := Write("/nonexistent", []byte("x"), day, "t", p)
 	require(t, err == nil && got == p, got, err)
 }
+
+func TestExportExpandsTilde(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	wd := t.TempDir()
+	t.Chdir(wd)
+	p, err := Write(filepath.Join(wd, "exports"), []byte("hi"), time.Now(), "t", "~/x.md")
+	if err != nil || p != filepath.Join(home, "x.md") {
+		t.Fatal(p, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "x.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(wd, "~")); err == nil {
+		t.Fatal("created a directory named ~")
+	}
+}

@@ -282,6 +282,7 @@ func cmdResume(ctx context.Context, a *App, args string) error {
 		return err
 	}
 	s.SwitchModel(m.ID, caps)
+	s.Warn = a.warnln
 	a.Sess = s
 	a.okln(fmt.Sprintf("resumed %s · %d messages", sess.ID, len(s.History)))
 	return nil
@@ -300,8 +301,11 @@ func cmdExport(_ context.Context, a *App, args string) error {
 			path = f
 		}
 	}
-	if id == "" {
+	if id == "" && a.Sess.Incognito {
 		return errors.New("this is an incognito chat — it isn't saved, so it can't be exported")
+	}
+	if id == "" {
+		return errors.New("nothing to export yet")
 	}
 	sess, err := a.Store.Session(id)
 	if err != nil {

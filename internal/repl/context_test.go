@@ -123,3 +123,9 @@ func TestRichTurnNoRace(t *testing.T) {
 	a.turn(context.Background(), "think about it")
 	require(t, strings.Contains(out.String(), "done"), out.String())
 }
+
+func TestExportBeforeFirstMessage(t *testing.T) {
+	a, _ := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/smollm2", &fakeRunner{}, nil)
+	_, _, err := Dispatch(context.Background(), a, "/export")
+	require(t, err != nil && err.Error() == "nothing to export yet", err)
+}

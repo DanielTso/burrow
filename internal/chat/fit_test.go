@@ -143,3 +143,25 @@ func TestCutOffFlag(t *testing.T) {
 	s, _ := NewSession(nil, fc, "m", Caps{Context: 8192}, Med, "", true)
 	require(t, send(t, s, "q").CutOff)
 }
+
+func TestNoSessionRowUntilFirstMessage(t *testing.T) {
+	st := newStore(t)
+	s, err := NewSession(st, &scriptChat{steps: []step{{content: "ok"}}}, "m", Caps{Context: 8192}, Med, "", false)
+	require(t, err == nil, err)
+	ss, _ := st.Sessions(10)
+	require(t, len(ss) == 0 && s.ID == "", ss)
+	send(t, s, "hello")
+	ss, _ = st.Sessions(10)
+	require(t, len(ss) == 1 && s.ID == ss[0].ID, ss, s.ID)
+}
+
+func TestSaveFailureWarnsOnce(t *testing.T) {
+	st := newStore(t)
+	s, _ := NewSession(st, &scriptChat{steps: []step{{content: "ok"}}}, "m", Caps{Context: 8192}, Med, "", false)
+	var warned []string
+	s.Warn = func(m string) { warned = append(warned, m) }
+	st.Close()
+	send(t, s, "one")
+	send(t, s, "two")
+	require(t, len(warned) == 1 && strings.Contains(warned[0], "couldn't save"), warned)
+}

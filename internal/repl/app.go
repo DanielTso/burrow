@@ -209,6 +209,7 @@ func (a *App) StartSession(ctx context.Context, model string, incognito bool) er
 	if err != nil {
 		return err
 	}
+	s.Warn = a.warnln
 	a.Sess = s
 	return nil
 }
