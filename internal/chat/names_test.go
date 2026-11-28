@@ -65,3 +65,12 @@ func TestOverrideMatchesDockerIOModel(t *testing.T) {
 	c = CapsFor(m, map[string]config.ModelOverride{"ai/qwen3": {Context: 16384}, "ai/qwen3:4b-instruct-2507": {Context: 4096}}, 8192)
 	require(t, c.Context == 4096, c)
 }
+
+func TestCapsRealModels(t *testing.T) {
+	c := CapsFor(dmr.Model{ID: "docker.io/ai/qwen3:4b-instruct-2507"}, nil, 8192)
+	require(t, !c.Thinking && c.Tools && c.ParamsB == 4, c)
+	require(t, CapsFor(dmr.Model{ID: "ai/qwen3:4b"}, nil, 8192).Thinking)
+	c = CapsFor(dmr.Model{ID: "docker.io/ai/granite-4.0-micro:latest", Params: "3.19 B"}, nil, 8192)
+	require(t, c.Tools && !c.Thinking && c.ParamsB == 3.19, c)
+	require(t, ParamsFromName("ai/smollm2:360m") == 0.36 && ParamsFromName("ai/mistral") == 0, ParamsFromName("ai/smollm2:360m"))
+}

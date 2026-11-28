@@ -3,6 +3,7 @@
 package chat
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -40,6 +41,26 @@ var builtin = map[string]Caps{
 	"smollm3":  {Tools: true},
 	"llama3.2": {Tools: true},
 	"llama3.1": {Tools: true},
+
+	"granite-4.0-micro":   {Tools: true},
+	"granite-4.0-h-tiny":  {Tools: true},
+	"granite-4.0-h-micro": {Tools: true},
+}
+
+var sizeRe = regexp.MustCompile(`(?:^|[^a-z0-9.])(\d+(?:\.\d+)?)([bm])(?:$|[^a-z0-9])`)
+
+// ParamsFromName reads a size like "4b" or "360m" from a model reference,
+// in billions; 0 when there is none.
+func ParamsFromName(ref string) float64 {
+	m := sizeRe.FindStringSubmatch(strings.ToLower(ShortName(ref)))
+	if m == nil {
+		return 0
+	}
+	v, _ := strconv.ParseFloat(m[1], 64)
+	if m[2] == "m" {
+		v /= 1000
+	}
+	return v
 }
 
 // ParseParams turns DMR's "7.25 B" / "361.82 M" into billions.
@@ -63,7 +84,13 @@ func ParseParams(s string) float64 {
 // tag covers every tag of that model, and an exact key is applied last.
 func CapsFor(m dmr.Model, overrides map[string]config.ModelOverride, defaultCtx int) Caps {
 	c := builtin[family(m.ID)]
+	if family(m.ID) == "qwen3" && strings.Contains(strings.ToLower(m.ID[len(untagged(m.ID)):]), "instruct") {
+		c.Thinking = false // the instruct builds never think
+	}
 	c.ParamsB = ParseParams(m.Params)
+	if c.ParamsB == 0 {
+		c.ParamsB = ParamsFromName(m.ID)
+	}
 	c.Context = defaultCtx
 	id := NormalizeRef(m.ID)
 	var repo, exact []config.ModelOverride

@@ -116,3 +116,9 @@ func TestReflectDropsExisting(t *testing.T) {
 	facts, _ := Reflect(context.Background(), f, "m", transcript, []string{"Uses Fedora"})
 	require(t, len(facts) == 1 && facts[0] == "Likes tea", facts)
 }
+
+func TestReflectAllowedForQwenInstruct(t *testing.T) {
+	id := "docker.io/ai/qwen3:4b-instruct-2507"
+	ok, why := ShouldReflect(3, chat.CapsFor(dmr.Model{ID: id}, nil, 8192), id, false)
+	require(t, ok, why)
+}
