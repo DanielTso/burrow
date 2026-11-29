@@ -78,3 +78,10 @@ func TestPathsXDGEnv(t *testing.T) {
 	p := ResolvePaths(envMap{"XDG_CONFIG_HOME": "/c", "XDG_DATA_HOME": "/d"}.get, "/home/u")
 	require(t, p.ConfigFile == "/c/burrow/config.toml" && p.DB == "/d/burrow/burrow.db", p)
 }
+
+func TestConfigCodeCheck(t *testing.T) {
+	c, warns, err := Load(writeFile(t, "version = 1\n[code]\ncheck = \"make test\"\n"))
+	if err != nil || len(warns) != 0 || c.Code.Check != "make test" {
+		t.Fatal(c.Code, warns, err)
+	}
+}

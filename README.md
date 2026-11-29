@@ -80,6 +80,9 @@ enabled = true
 reflect = true
 reflect_model = ""         # e.g. "ai/qwen3:8B"
 
+[code]
+check = "go build ./..."   # what /code runs after an edit
+
 [models."ai/mistral"]      # correct burrow's guesses about a model (no tag = every tag)
 context = 16384
 ```

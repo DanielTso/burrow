@@ -23,6 +23,7 @@ type Config struct {
 	Render  string                   `toml:"render"`  // "rich" or "plain"
 	Memory  MemoryConfig             `toml:"memory"`
 	Export  ExportConfig             `toml:"export"`
+	Code    CodeConfig               `toml:"code"`
 	Models  map[string]ModelOverride `toml:"models"`
 }
 
@@ -31,6 +32,11 @@ type MemoryConfig struct {
 	Reflect      bool   `toml:"reflect"`
 	ReflectModel string `toml:"reflect_model"`
 	MaxTokens    int    `toml:"max_tokens"`
+}
+
+// CodeConfig is /code's settings.
+type CodeConfig struct {
+	Check string `toml:"check"` // run after each edit; "" = go build ./... when go.mod exists
 }
 
 type ExportConfig struct {
