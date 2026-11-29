@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"burrow/internal/code"
 	"burrow/internal/dmr"
 )
 
@@ -71,5 +72,22 @@ func TestRealContextSize(t *testing.T) {
 	n, err := c.ContextSize(context.Background(), model)
 	if err != nil || n != 8192 { // TestRealConfigureContext leaves it at 8192
 		t.Fatal(n, err)
+	}
+}
+
+// The /code system prompt on the real server. smollm2's tokenizer isn't
+// qwen's, so the unit test (chars/3) is the gate; this number is logged.
+func TestRealSystemPromptTokens(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	req := code.Request(model, []dmr.Message{{Role: "user", Content: "hi"}})
+	req.MaxTokens = 5
+	u, err := client(t).Stream(ctx, req, func(dmr.Delta) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("system prompt + \"hi\": %d prompt tokens", u.PromptTokens)
+	if u.PromptTokens-10 > 1000 {
+		t.Fatalf("system prompt is ~%d tokens", u.PromptTokens-10)
 	}
 }
