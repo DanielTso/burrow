@@ -32,7 +32,7 @@ func TestMigrateIdempotent(t *testing.T) {
 	require(t, err == nil, err)
 	defer s2.Close()
 	var v int
-	require(t, s2.db.QueryRow("PRAGMA user_version").Scan(&v) == nil && v == 1, v)
+	require(t, s2.db.QueryRow("PRAGMA user_version").Scan(&v) == nil && v == len(migrations), v)
 }
 
 func TestRoundTrip(t *testing.T) {
@@ -80,4 +80,23 @@ func TestDBFilePerms(t *testing.T) {
 	_, p := open(t)
 	fi, err := os.Stat(filepath.Dir(p))
 	require(t, err == nil && fi.Mode().Perm() == 0o700, fi.Mode())
+}
+
+func TestMigrationKeepsOldData(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "burrow.db")
+	all := migrations
+	migrations = all[:1]
+	old, err := Open(p)
+	require(t, err == nil, err)
+	id, _ := old.NewSession("m")
+	require(t, old.AddMessage(id, StoredMessage{Role: "user", Content: "kept", Model: "m"}) == nil)
+	old.Close()
+	migrations = all
+	s, err := Open(p)
+	require(t, err == nil, err)
+	defer s.Close()
+	var v int
+	require(t, s.db.QueryRow("PRAGMA user_version").Scan(&v) == nil && v == 2, v)
+	ms, err := s.Messages(id)
+	require(t, err == nil && len(ms) == 1 && ms[0].Content == "kept", ms, err)
 }

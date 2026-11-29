@@ -41,6 +41,18 @@ var migrations = []string{
 		tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0,
 		interrupted INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
 	CREATE INDEX messages_session ON messages(session_id, id);`,
+	`CREATE TABLE code_steps (
+		id INTEGER PRIMARY KEY, dir TEXT NOT NULL, task TEXT NOT NULL, model TEXT NOT NULL DEFAULT '',
+		edits TEXT NOT NULL DEFAULT '', applied INTEGER NOT NULL DEFAULT 0, check_ok INTEGER,
+		check_output TEXT NOT NULL DEFAULT '', prompt_tokens INTEGER NOT NULL DEFAULT 0,
+		cached_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0,
+		millis INTEGER NOT NULL DEFAULT 0, undone INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+	CREATE INDEX code_steps_dir ON code_steps(dir, id);
+	CREATE TABLE code_files (
+		id INTEGER PRIMARY KEY, step_id INTEGER NOT NULL REFERENCES code_steps(id),
+		path TEXT NOT NULL, before TEXT NOT NULL, after_sha TEXT NOT NULL);
+	CREATE TABLE check_approvals (
+		dir TEXT NOT NULL, argv TEXT NOT NULL, approved INTEGER NOT NULL, PRIMARY KEY(dir, argv));`,
 }
 
 // Open creates the file (and a 0700 parent dir) if needed and migrates it.
