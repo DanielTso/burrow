@@ -271,6 +271,13 @@ func (c completer) Do(line []rune, pos int) ([][]rune, int) {
 			cands = []string{"off", "low", "med", "high"}
 		case "think":
 			cands = []string{"always", "auto"}
+		case "code":
+			if i := strings.LastIndex(arg, " "); i >= 0 {
+				word = arg[i+1:]
+			}
+			if strings.HasPrefix(word, "@") {
+				cands = c.a.completePath(word)
+			}
 		}
 	}
 	var out [][]rune

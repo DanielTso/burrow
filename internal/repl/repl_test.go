@@ -71,7 +71,10 @@ func (p *fakePickers) PickIndex(title string, items []string) (int, error) {
 	p.index = p.index[1:]
 	return i, nil
 }
-func (p *fakePickers) Confirm(string) (bool, error)         { return p.confirm, nil }
+func (p *fakePickers) Confirm(q string) (bool, error) {
+	p.asked = append(p.asked, q)
+	return p.confirm, nil
+}
 func (p *fakePickers) EditLine(_, s string) (string, error) { return p.edit, nil }
 
 // dmrServer records _configure bodies and serves the real model list.

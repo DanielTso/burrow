@@ -40,9 +40,34 @@ Short names work everywhere: `-m qwen3` finds `docker.io/ai/qwen3:4b-instruct-25
 | `/think [always\|auto]` | show the last reasoning, or stream it live |
 | `/copy` | copy the last answer (through your terminal, works over SSH) |
 | `/incognito` | a chat that isn't saved and doesn't use memory |
+| `/code <what to fix> @file`, `/undo` | fix something small in a file you name (see below) |
 | `/help`, `/exit` | |
 
 Commands accept unique prefixes (`/exp` = `/export`). Tab completes commands, model names and session ids. Ctrl-C stops a reply without quitting; Ctrl-D quits. Type `"""` on its own line to start and end multi-line input.
+
+## Fixing code
+
+`/code` asks the current model for a small edit to files you name, shows the diff, and writes only when you say yes:
+
+```
+› /code the total is off by one when the list is empty @internal/cart/total.go
+  qwen3:4b-instruct-2507 · internal/cart/total.go (180 lines) · ~2.4k in · writing…
+  --- a/internal/cart/total.go
+  +++ b/internal/cart/total.go
+  -	for i := 1; i < len(items); i++ {
+  +	for i := 0; i < len(items); i++ {
+  apply? [y/n] y
+  ✓ applied · go build ./... ok · 41s · 2.4k in (0 cached)
+› /undo
+  ✓ restored internal/cart/total.go
+```
+
+- Name one file normally, up to 3, about 4k tokens in all (roughly 300–400 lines of Go). Tab completes paths after `@`.
+- After a write, burrow runs a check, `go build ./...` when there's a `go.mod` or `[code] check` from the config. It runs without a shell, and burrow asks once per directory before running it. If the check fails, the model gets up to 2 tries to repair it. If the check was already failing before the edit, burrow stops instead.
+- `/undo` puts back the files of the last applied edit in this directory, then the one before, even after a restart. It asks first if you changed a file since.
+- burrow only touches files inside the directory you started it in, never `.git`, and it won't run `/code` in your home directory.
+- Models: `qwen3:4b-instruct-2507` is the default choice; `granite-4.0-micro` is faster but misses more; `granite-4.0-h-tiny` isn't recommended for this.
+- `/code` is not available in the Docker image (it can't see your files).
 
 ## Effort
 

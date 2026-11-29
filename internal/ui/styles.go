@@ -81,3 +81,8 @@ func (t Term) Dim(s string) string    { return t.paint(dim, s) }
 func (t Term) Accent(s string) string { return t.paint(accent, s) }
 func (t Term) OK(s string) string     { return t.paint(good, "✓ "+s) }
 func (t Term) Err(s string) string    { return t.paint(bad, "✗ "+s) }
+
+// Added and Removed colour diff lines (plain when not rich).
+// Tabs are kept, so changed lines line up with the context lines.
+func (t Term) Added(s string) string   { return t.paint(good.TabWidth(lipgloss.NoTabConversion), s) }
+func (t Term) Removed(s string) string { return t.paint(bad.TabWidth(lipgloss.NoTabConversion), s) }

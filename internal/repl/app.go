@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"burrow/internal/chat"
+	"burrow/internal/code"
 	"burrow/internal/config"
 	"burrow/internal/dmr"
 	"burrow/internal/memory"
@@ -57,6 +58,9 @@ type App struct {
 	ThinkAlways   bool
 	configured    map[string]int // window in effect after trying an explicit context this run
 	discovered    map[string]int // context size Model Runner reported
+
+	codeMem     code.Journal  // /code's journal for an incognito session
+	codeMemSess *chat.Session // the session codeMem belongs to
 }
 
 func (a *App) printf(format string, args ...any) { fmt.Fprintf(a.Term.Out, format, args...) }

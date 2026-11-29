@@ -158,3 +158,13 @@ func TestSpinnerNoopWhenPlain(t *testing.T) {
 	stop()
 	require(t, b.Len() == 0, b.String())
 }
+
+func TestDiffColoursKeepTabs(t *testing.T) {
+	tm := Term{Rich: true}
+	if got := tm.Added("+\tx"); !strings.Contains(got, "+\tx") {
+		t.Fatalf("%q", got)
+	}
+	if got := tm.Removed("-\tx"); !strings.Contains(got, "-\tx") {
+		t.Fatalf("%q", got)
+	}
+}

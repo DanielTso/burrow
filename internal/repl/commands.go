@@ -44,6 +44,8 @@ func Registry() []Command {
 		{"system", "[text]", "extra instructions for this chat", cmdSystem},
 		{"think", "[always|auto]", "show the last reasoning, or change how it's shown", cmdThink},
 		{"copy", "", "copy the last answer to the clipboard", cmdCopy},
+		{"code", "<what to fix> @file", "edit up to 3 files to fix something small", cmdCode},
+		{"undo", "", "undo the last /code edit in this directory", cmdUndo},
 		{"incognito", "", "new chat that isn't saved and doesn't use memory", cmdIncognito},
 		{"help", "", "list commands", cmdHelp},
 		{"exit", "", "quit (Ctrl-D also works)", func(context.Context, *App, string) error { return errQuit }},
