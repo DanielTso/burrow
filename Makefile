@@ -1,7 +1,7 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: build test vet vuln install integration
+.PHONY: build test vet vuln install integration code-bench
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o burrow ./cmd/burrow
@@ -20,3 +20,8 @@ install: build
 
 integration:
 	go test -tags integration -count=1 ./test/...
+
+# The /code benchmark (needs Model Runner and the models; ~20-40 min).
+# BUGS=1 for a harness check; BENCH_OUT=file keeps the TSV.
+code-bench:
+	BUGS=$(BUGS) BENCH_OUT=$(BENCH_OUT) BENCH_REPEAT=$(BENCH_REPEAT) go test -tags codebench -count=1 -timeout 3h -v -run TestCodeBench ./test/codebench/
