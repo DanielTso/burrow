@@ -37,9 +37,9 @@ var bugs = []bug{
 	{"params-m", "internal/chat/caps.go",
 		"\tif len(f) > 1 && strings.EqualFold(f[1], \"M\") {\n\t\tv /= 1000\n\t}\n", "",
 		"ParseParams should turn \"361.82 M\" into 0.36 billion", "./internal/chat/", "TestCapsSmallM"},
-	{"fence-indent", "internal/ui/blocks.go",
-		"\ttrimmed := strings.TrimLeft(l, \" \")\n", "\ttrimmed := l\n",
-		"isFence should accept a fence indented by up to 3 spaces", "./internal/ui/", "TestSplitBlocksTildeAndIndentedFence"},
+	{"fence-close", "internal/ui/blocks.go",
+		"\t\t\t\tinFence = false\n\t\t\t\tdone = append(done, cur.String())\n\t\t\t\tcur.Reset()\n", "\t\t\t\tinFence = false\n",
+		"SplitBlocks should end a block at the line that closes a code fence", "./internal/ui/", "TestSplitBlocksFenceKeepsBlankLines"},
 	{"progress-zero", "internal/ui/widgets.go",
 		"\tif total <= 0 {\n", "\tif total < 0 {\n",
 		"ProgressLine must not divide by zero when total is 0", "./internal/ui/", "TestProgressLine"},
@@ -238,7 +238,7 @@ func TestCodeBench(t *testing.T) {
 		t.Logf("model %s, context %d", m.ID, win)
 		models = append(models, model{m.ID, win})
 	}
-	if len(models) == 0 {
+	if len(models) == 0 && os.Getenv("BENCH_JUDGES_ONLY") == "" {
 		t.Skip("none of the models are pulled")
 	}
 	set := bugs
@@ -263,6 +263,9 @@ func TestCodeBench(t *testing.T) {
 		t.Logf("judge flips: %s", b.name)
 	}
 
+	if os.Getenv("BENCH_JUDGES_ONLY") != "" {
+		return
+	}
 	// Warm-up: load each model so the first timed run doesn't pay for it.
 	for _, m := range models {
 		start := time.Now()
