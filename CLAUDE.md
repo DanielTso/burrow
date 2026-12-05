@@ -20,7 +20,7 @@ make code-bench   # /code benchmark against real models, 20–40 min; BUGS=n, BE
 go test ./internal/chat -run TestParseEffort      # single test
 ```
 
-CI (`.github/workflows/ci.yml`) runs gofmt, `go vet` for Linux and macOS, `go test ./...`, `make dist` and `scripts/check-doc-links` on every push to main, tag and PR. It never needs DMR.
+CI (`.github/workflows/ci.yml`) runs gofmt, `go vet` for Linux and macOS, `go test ./...`, `make dist` and `scripts/check-doc-links` on every push to main, tag and PR, plus `go vet`, `go test` and a `burrow.exe` build on Windows. It never needs DMR. Tests that need Unix (sending Ctrl-C to yourself, file modes, `sh`) skip on Windows rather than fail.
 
 Integration and benchmark tests sit behind build tags (`integration`, `codebench`), so `go test ./...` never touches DMR. The bench plants bugs in throwaway copies of this repo and uses existing unit tests as judges. Renaming or removing tests listed in `test/codebench/bench_test.go` (e.g. `TestShortNameAndNormalize`, `TestParseEffort`, `TestCapsSmallM`) breaks it.
 
