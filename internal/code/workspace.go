@@ -34,10 +34,11 @@ func resolve(p string) string {
 	return p
 }
 
-// OpenWorkspace confines /code to dir. It refuses the home directory and /.
+// OpenWorkspace confines /code to dir. It refuses the home directory and a
+// filesystem root (/, or C:\ on Windows).
 func OpenWorkspace(dir, home string) (*Workspace, error) {
 	d := resolve(dir)
-	if d == "/" || (home != "" && d == resolve(home)) {
+	if filepath.Dir(d) == d || (home != "" && d == resolve(home)) {
 		return nil, fmt.Errorf("/code needs a project directory, not %s", dir)
 	}
 	root, err := os.OpenRoot(dir)

@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -17,6 +16,7 @@ import (
 // Final review C1: an open pipe that never sends anything must not trap
 // the user: Ctrl-C stops burrow with 130.
 func TestOneShotOpenPipeCtrlC(t *testing.T) {
+	interrupt := selfInterrupt(t)
 	srv := fakeDMR(t, nil)
 	pr, pw := io.Pipe()
 	defer pw.Close()
@@ -26,7 +26,7 @@ func TestOneShotOpenPipeCtrlC(t *testing.T) {
 		done <- run([]string{"-p", "hi", "-m", "ai/smollm2", "--url", srv.URL}, pr, &out, &errb, env(t))
 	}()
 	time.Sleep(300 * time.Millisecond)
-	syscall.Kill(syscall.Getpid(), syscall.SIGINT)
+	interrupt()
 	select {
 	case code := <-done:
 		require(t, code == 130, code, errb.String())

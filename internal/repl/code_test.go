@@ -3,6 +3,7 @@ package repl
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -123,6 +124,9 @@ func TestUndoRestoresAllFilesOfStep(t *testing.T) {
 }
 
 func TestCheckApprovalAskedOnce(t *testing.T) {
+	if _, err := exec.LookPath("true"); err != nil {
+		t.Skip("true isn't on PATH")
+	}
 	a, _ := codeApp(t, map[string]string{"go.mod": "module x\n", "x.go": xgo},
 		func(c *config.Config) { c.Code.Check = "true" },
 		codeReply("x.go", "\treturn 1\n", "\treturn 2\n"), codeReply("x.go", "\treturn 2\n", "\treturn 3\n"))

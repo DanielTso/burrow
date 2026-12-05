@@ -28,6 +28,7 @@ func TestCheckArgvRefusesShell(t *testing.T) {
 }
 
 func TestRunCheckOKAndFail(t *testing.T) {
+	needTools(t, "true", "false", "sh")
 	dir := t.TempDir()
 	r := RunCheck(context.Background(), []string{"true"}, dir)
 	require(t, r.OK && r.Err == nil, r)
@@ -40,6 +41,7 @@ func TestRunCheckOKAndFail(t *testing.T) {
 }
 
 func TestRunCheckCancel(t *testing.T) {
+	needTools(t, "sleep")
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	start := time.Now()

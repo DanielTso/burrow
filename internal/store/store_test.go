@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -79,7 +80,7 @@ func TestSessionsNewestFirst(t *testing.T) {
 func TestDBFilePerms(t *testing.T) {
 	_, p := open(t)
 	fi, err := os.Stat(filepath.Dir(p))
-	require(t, err == nil && fi.Mode().Perm() == 0o700, fi.Mode())
+	require(t, err == nil && (runtime.GOOS == "windows" || fi.Mode().Perm() == 0o700), fi.Mode())
 }
 
 func TestMigrationKeepsOldData(t *testing.T) {
