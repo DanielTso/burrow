@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -43,10 +44,33 @@ func TestOneShotWaitingHintThenLateInput(t *testing.T) {
 	defer func() { stdinHintAfter = old }()
 	srv := fakeDMR(t, nil)
 	pr, pw := io.Pipe()
-	go func() { time.Sleep(300 * time.Millisecond); io.WriteString(pw, "LATE"); pw.Close() }()
-	var out, errb bytes.Buffer
-	code := run([]string{"-p", "hi", "-m", "ai/smollm2", "--url", srv.URL}, pr, &out, &errb, env(t))
+	var out bytes.Buffer
+	errb := &hintWriter{seen: make(chan struct{})}
+	go func() { // the input arrives only after burrow has said it's waiting, however slow startup is
+		select {
+		case <-errb.seen:
+		case <-time.After(5 * time.Second):
+		}
+		io.WriteString(pw, "LATE")
+		pw.Close()
+	}()
+	code := run([]string{"-p", "hi", "-m", "ai/smollm2", "--url", srv.URL}, pr, &out, errb, env(t))
 	require(t, code == 0 && strings.Contains(errb.String(), "waiting for input on stdin"), code, errb.String())
+}
+
+// hintWriter is stderr that closes seen once burrow says it's waiting on stdin.
+type hintWriter struct {
+	bytes.Buffer
+	seen chan struct{}
+	once sync.Once
+}
+
+func (w *hintWriter) Write(p []byte) (int, error) {
+	n, err := w.Buffer.Write(p)
+	if strings.Contains(w.Buffer.String(), "waiting for input") {
+		w.once.Do(func() { close(w.seen) })
+	}
+	return n, err
 }
 
 type endless struct{ n int }
