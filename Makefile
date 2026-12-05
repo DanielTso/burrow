@@ -19,12 +19,13 @@ install: build
 	install -Dm755 burrow $(HOME)/.local/bin/burrow
 
 # Release binaries and their checksums, in dist/.
-PLATFORMS := linux/amd64 linux/arm64 darwin/arm64
+PLATFORMS := linux/amd64 linux/arm64 darwin/arm64 windows/amd64
 dist:
 	mkdir -p dist
 	rm -f dist/burrow-* dist/SHA256SUMS
 	for p in $(PLATFORMS); do \
-		GOOS=$${p%/*} GOARCH=$${p#*/} CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o dist/burrow-$${p%/*}-$${p#*/} ./cmd/burrow || exit 1; \
+		os=$${p%/*}; arch=$${p#*/}; ext=; [ $$os = windows ] && ext=.exe; \
+		GOOS=$$os GOARCH=$$arch CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o dist/burrow-$$os-$$arch$$ext ./cmd/burrow || exit 1; \
 	done
 	cd dist && sha256sum burrow-* > SHA256SUMS
 

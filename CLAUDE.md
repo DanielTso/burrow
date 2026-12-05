@@ -11,7 +11,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```sh
 make build        # ./burrow (static, version from git describe)
 make install      # build + copy to ~/.local/bin
-make dist         # release binaries (linux/amd64, linux/arm64, darwin/arm64) + SHA256SUMS in dist/
+make dist         # release binaries (linux/amd64, linux/arm64, darwin/arm64, windows/amd64 as .exe) + SHA256SUMS in dist/
 make test         # go test ./...  (unit tests, no Model Runner needed)
 make vet vuln     # go vet + govulncheck
 make integration  # go test -tags integration ./test/...  (needs DMR running + ai/smollm2 pulled)

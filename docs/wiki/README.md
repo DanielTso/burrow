@@ -13,7 +13,7 @@ burrow              # pick a model and chat
 
 New to local models? Read the pages in this order:
 
-1. **[Installation](Installation.md)**: get Model Runner and burrow running on Linux, Mac, Windows (WSL) or ARM.
+1. **[Installation](Installation.md)**: get Model Runner and burrow running on Linux, Mac, Windows or ARM.
 2. **[Will it run](Will-it-run.md)**: how burrow decides whether a model fits your machine, and what to do when it doesn't.
 3. **[Choosing a model](Choosing-a-model.md)**: which small models to try first, and for what.
 4. **[Troubleshooting](Troubleshooting.md)**: Model Runner not reachable, slow replies, a frozen desktop, `/code` refusing to run.

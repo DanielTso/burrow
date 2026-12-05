@@ -36,7 +36,7 @@ burrow -m ai/smollm2 -p "say hi"            # one answer, then exit
 cat notes.txt | burrow -m ai/qwen3:4b -p "summarize"
 ```
 
-Or download a binary from the [releases](https://github.com/DanielTso/burrow/releases): `burrow-linux-amd64`, `burrow-linux-arm64` (Raspberry Pi, ARM servers, Jetson) or `burrow-darwin-arm64` (Apple Silicon), and check it against `SHA256SUMS` (`sha256sum -c`, or `shasum -a 256 -c` on a Mac). The Mac binary isn't signed, so macOS asks you to allow it the first time. On Windows, use the Linux binary inside WSL.
+Or download a binary from the [releases](https://github.com/DanielTso/burrow/releases): `burrow-linux-amd64`, `burrow-linux-arm64` (Raspberry Pi, ARM servers, Jetson) `burrow-darwin-arm64` (Apple Silicon) or `burrow-windows-amd64.exe`, and check it against `SHA256SUMS` (`sha256sum -c`, or `shasum -a 256 -c` on a Mac). The Mac binary isn't signed, so macOS asks you to allow it the first time. On Windows, the Linux binary inside WSL is the tested route; the Windows binary passes the tests in CI but hasn't been run against Model Runner yet, and it shows no fits / tight / too big marks.
 
 You need Docker Model Runner running (`docker model status`) and at least one model (`docker model pull ai/qwen3:4b`, or `/pull` inside burrow).
 

@@ -8,7 +8,7 @@ For maintainers. Every user-visible change goes through all of these steps befor
 4. **Docs:** update `README.md`, `CLAUDE.md`, and the guide in `docs/wiki/`.
 5. **Commit and push** to `main`, then wait for [CI](https://github.com/DanielTso/burrow/actions) to pass: gofmt, `go vet` for Linux and macOS, tests, and `make dist`.
 6. **Tag:** `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`.
-7. **Build:** `make dist` writes `burrow-linux-amd64`, `burrow-linux-arm64`, `burrow-darwin-arm64` and `SHA256SUMS` to `dist/`. Check them with `cd dist && sha256sum -c SHA256SUMS`.
+7. **Build:** `make dist` writes `burrow-linux-amd64`, `burrow-linux-arm64`, `burrow-darwin-arm64`, `burrow-windows-amd64.exe` and `SHA256SUMS` to `dist/`. Check them with `cd dist && sha256sum -c SHA256SUMS`.
 8. **Release:**
    ```sh
    gh release create vX.Y.Z dist/burrow-* dist/SHA256SUMS --title vX.Y.Z --notes-file notes.md
