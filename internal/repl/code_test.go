@@ -52,9 +52,7 @@ func TestParseCodeArgs(t *testing.T) {
 
 func TestCodeUsage(t *testing.T) {
 	a, _ := codeApp(t, map[string]string{"x.go": xgo}, nil, "unused")
-	_, err := run(t, a, "/code fix it")
-	require(t, err != nil && strings.Contains(err.Error(), "usage: /code <what to fix> @file"), err)
-	_, err = run(t, a, "/code @x.go")
+	_, err := run(t, a, "/code @x.go")
 	require(t, err != nil && strings.Contains(err.Error(), "usage: /code"), err)
 	_, err = run(t, a, "/code fix @a @b @c @d")
 	require(t, err != nil && strings.Contains(err.Error(), "up to 3 files"), err)
@@ -161,4 +159,22 @@ func TestCompleterAtPaths(t *testing.T) {
 	require(t, slices.Equal(got("/code fix @cm"), []string{"d/"}), got("/code fix @cm"))
 	require(t, slices.Equal(got("/code fix @cmd/x/"), []string{"y.go"}), got("/code fix @cmd/x/"))
 	require(t, !slices.Contains(got("/code fix @"), ".git/") && !slices.Contains(got("/code fix @"), ".hidden"), got("/code fix @"))
+}
+
+func TestCodeWithoutFilePicksSuggestion(t *testing.T) {
+	files := map[string]string{"x.go": xgo, "cart/total.go": "package cart\n\n// Total adds up the prices.\nfunc Total(prices []int) int {\n\tsum := 0\n\tfor i := 1; i < len(prices); i++ {\n\t\tsum += prices[i]\n\t}\n\treturn sum\n}\n"}
+	a, dir := codeApp(t, files, nil, codeReply("cart/total.go", "\tfor i := 1; i < len(prices); i++ {\n", "\tfor i := 0; i < len(prices); i++ {\n"))
+	p := a.Pickers.(*fakePickers)
+	p.index = []int{0}
+	out, err := run(t, a, "/code Total skips the first of the prices")
+	require(t, err == nil && strings.Contains(out, "✓ applied"), out, err)
+	require(t, len(p.asked) > 0 && p.asked[0] == "Which file should /code edit?", p.asked)
+	require(t, strings.Contains(readF(t, dir, "cart/total.go"), "i := 0"), readF(t, dir, "cart/total.go"))
+}
+
+func TestCodeWithoutFileNoMatch(t *testing.T) {
+	a, _ := codeApp(t, map[string]string{"x.go": xgo}, nil, "unused")
+	_, err := run(t, a, "/code the zebra stripes are wrong")
+	require(t, err != nil && strings.Contains(err.Error(), "name it with @file"), err)
+	require(t, a.Chat.(*fakeChat).calls == 0)
 }

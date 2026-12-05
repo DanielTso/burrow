@@ -50,7 +50,7 @@ type Result struct {
 const MaxPaths = 3
 
 // Usage is /code's usage line.
-const Usage = "usage: /code <what to fix> @file [@file…]"
+const Usage = "usage: /code <what to fix> [@file…]"
 
 const (
 	maxFileTokens = 4000

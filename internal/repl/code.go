@@ -92,14 +92,23 @@ func (a *App) checkFor(ws *code.Workspace, j code.Journal) ([]string, error) {
 
 func cmdCode(ctx context.Context, a *App, args string) error {
 	task, paths := parseCodeArgs(args)
-	if err := code.CheckArgs(task, paths); err != nil {
-		return err
+	if task == "" || len(paths) > 0 { // a task alone is fine: burrow suggests files
+		if err := code.CheckArgs(task, paths); err != nil {
+			return err
+		}
 	}
 	ws, err := a.workspace()
 	if err != nil {
 		return err
 	}
 	defer ws.Close()
+	if len(paths) == 0 {
+		p, err := a.pickFile(ws, task)
+		if err != nil {
+			return err
+		}
+		paths = []string{p}
+	}
 	j := a.journal()
 	check, err := a.checkFor(ws, j)
 	if err != nil {
@@ -118,6 +127,23 @@ func cmdCode(ctx context.Context, a *App, args string) error {
 		a.dimln(res.Summary(check))
 	}
 	return nil
+}
+
+// pickFile offers the files that best match the task, for a /code that
+// names none.
+func (a *App) pickFile(ws *code.Workspace, task string) (string, error) {
+	ps, err := code.Suggest(ws, task, 3)
+	if err != nil {
+		return "", err
+	}
+	if len(ps) == 0 {
+		return "", errors.New("no file here matches those words; name it with @file")
+	}
+	i, err := a.Pickers.PickIndex("Which file should /code edit?", ps)
+	if err != nil {
+		return "", err
+	}
+	return ps[i], nil
 }
 
 // replUI is the terminal side of /code.

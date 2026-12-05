@@ -42,7 +42,7 @@ Short names work everywhere: `-m qwen3` finds `docker.io/ai/qwen3:4b-instruct-25
 | `/think [always\|auto]` | show the last reasoning, or stream it live |
 | `/copy` | copy the last answer (through your terminal, works over SSH) |
 | `/incognito` | a chat that isn't saved and doesn't use memory |
-| `/code <what to fix> @file`, `/undo` | fix something small in a file you name (see below) |
+| `/code <what to fix> [@file]`, `/undo` | fix something small in a file you name or pick (see below) |
 | `/help`, `/exit` | |
 
 Commands accept unique prefixes (`/exp` = `/export`). Tab completes commands, model names and session ids. Ctrl-C stops a reply without quitting; Ctrl-D quits. Type `"""` on its own line to start and end multi-line input.
@@ -65,10 +65,11 @@ Commands accept unique prefixes (`/exp` = `/export`). Tab completes commands, mo
 ```
 
 - Name one file normally, up to 3, about 4k tokens in all (roughly 300–400 lines of Go). Tab completes paths after `@`.
+- Leave out `@file` and burrow lists the 3 files whose words best match your task, so you can pick one. This needs no model call. It guesses best when your task uses names from the code (`Total skips the first item`), and skips tests, docs, and hidden and vendor folders.
 - After a write, burrow runs a check, `go build ./...` when there's a `go.mod` or `[code] check` from the config. It runs without a shell, and burrow asks once per directory before running it. If the check fails, the model gets up to 2 tries to repair it. If the check was already failing before the edit, burrow stops instead.
 - `/undo` puts back the files of the last applied edit in this directory, then the one before, even after a restart. It asks first if you changed a file since.
 - burrow only touches files inside the directory you started it in, never `.git`, and it won't run `/code` in your home directory.
-- Models: `qwen3:4b-instruct-2507` is the default choice; `granite-4.0-micro` is faster but misses more; `granite-4.0-h-tiny` isn't recommended for this.
+- Models: use `qwen3:4b-instruct-2507`, which fixed 7 of 10 planted bugs in the [benchmark](docs/code-results.md). `granite-4.0-micro` fixed none, because it doesn't follow the edit format. `granite-4.0-h-tiny` isn't recommended for this either.
 - `/code` is not available in the Docker image (it can't see your files).
 
 ## Effort

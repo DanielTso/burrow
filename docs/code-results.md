@@ -78,3 +78,12 @@ The candidates were the 30 non-test Go files.
 **Decision: don't add approach B as an automatic step.** A 4B model picks the wrong file too often, and the tool loop adds 30 s or more. Keep `@file`, which Tab already completes. A cheaper idea that may be worth trying: when `/code` gets no `@file`, list grep's top 3 files and let you pick one. On plain wording that list held the right file 7 times out of 10, with no model call at all.
 
 Raw data: `~/.cache/burrow-code-bench/locate-qwen3.jsonl`. The prototype is `locate.py` in the same folder.
+
+### Follow-up: the file picker (built)
+
+`/code` without `@file` now runs grep's ranking in Go (`code.Suggest`) and lets you pick from the top 3. It skips tests, prose (`.md`, `.txt`, `.rst`), and hidden, vendor and node_modules folders. Ranking the README and docs too crowded the source out: the right file was in the top 3 only 6/10 times on plain wording, against 7/10 without them. On the same 10 bugs, measured against this repo:
+
+| | right file first | in the top 3 |
+|---|---|---|
+| named | 10/10 | 10/10 |
+| plain | 7/10 | 7/10 |
