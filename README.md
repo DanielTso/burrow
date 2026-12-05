@@ -14,6 +14,18 @@ Use du:
     du -ah . | sort -rh | head -20
 ```
 
+## In plain words
+
+You know how you can chat with an AI like Claude or ChatGPT? Those run on huge computers far away, and everything you type goes over the internet to them. **burrow lets you chat with an AI that lives on your own computer.** Nothing goes over the internet, and nobody else sees what you ask.
+
+- **Models are the AI "brains".** You download them like apps. Some are small and quick, others bigger and smarter.
+- **Docker Model Runner is the engine.** It loads a model into the computer's graphics chip and runs it.
+- **burrow is the part you talk to:** a chat in the terminal. You type a question and the answer appears word by word.
+
+It remembers things about you, but only after you say yes. It fixes small mistakes in code, showing you exactly what it will change first. It keeps every chat so you can go back to one later. And it checks whether a model will fit before loading it, a bit like checking a suitcase fits in the car before you leave: a model too big for the computer's memory can freeze the whole screen. burrow tells you whether each model **fits**, is **tight**, or is **too big**, and closes models it's done with so the memory comes back.
+
+Small models on a home computer aren't as smart as the giant ones, but they're fast, free, and all yours.
+
 ## Install
 
 ```sh
