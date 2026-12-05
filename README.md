@@ -16,10 +16,13 @@ Use du:
 
 ```sh
 make install          # builds ./burrow and copies it to ~/.local/bin
+burrow --doctor       # can this machine run local models? (see below)
 burrow                # pick a model, start chatting
 burrow -m ai/smollm2 -p "say hi"            # one answer, then exit
 cat notes.txt | burrow -m ai/qwen3:4b -p "summarize"
 ```
+
+Or download a binary from the [releases](https://github.com/DanielTso/burrow/releases): `burrow-linux-amd64`, `burrow-linux-arm64` (Raspberry Pi, ARM servers, Jetson) or `burrow-darwin-arm64` (Apple Silicon), and check it against `SHA256SUMS` (`sha256sum -c`, or `shasum -a 256 -c` on a Mac). The Mac binary isn't signed, so macOS asks you to allow it the first time. On Windows, use the Linux binary inside WSL.
 
 You need Docker Model Runner running (`docker model status`) and at least one model (`docker model pull ai/qwen3:4b`, or `/pull` inside burrow).
 
@@ -30,7 +33,8 @@ Short names work everywhere: `-m qwen3` finds `docker.io/ai/qwen3:4b-instruct-25
 | Command | Does |
 |---|---|
 | `/model [name]` | switch model (picker if no name); the chat carries over |
-| `/models` | list local models |
+| `/models` | list local models, and whether each fits this machine |
+| `/doctor` | check this machine and Model Runner before running models (see below) |
 | `/pull <ref>` | download or update a model, with progress |
 | `/rm <ref>` | delete a local model (asks first) |
 | `/effort off\|low\|med\|high` | how hard the model works (see below) |
@@ -71,6 +75,28 @@ Commands accept unique prefixes (`/exp` = `/export`). Tab completes commands, mo
 - burrow only touches files inside the directory you started it in, never `.git`, and it won't run `/code` in your home directory.
 - Models: use `qwen3:4b-instruct-2507`, which fixed 7 of 10 planted bugs in the [benchmark](docs/code-results.md). `granite-4.0-micro` fixed none, because it doesn't follow the edit format. `granite-4.0-h-tiny` isn't recommended for this either.
 - `/code` is not available in the Docker image (it can't see your files).
+
+## Will it run?
+
+burrow doesn't run models itself: Docker Model Runner does, with llama.cpp on your GPU (CUDA, Vulkan or Metal) or CPU. What burrow checks is whether a model fits in the memory it will load into. `burrow --doctor` (or `/doctor`) shows:
+
+```
+Model Runner   v1.2.11 at http://localhost:12434 · llama.cpp running
+Memory         ~12.9 GB for models (AMD integrated GPU, 3.0 GB VRAM + 14.1 GB shared)
+In use now     GPU 1.1 GB · 15.8 GB RAM free
+Loaded         none
+Disk           models use 24.8 GB · 585.7 GB free
+
+  ai/mistral:latest                        4.07 GiB    7.25 B  fits
+  docker.io/ai/granite-4.0-h-tiny:latest   3.94 GiB    6.94 B  tight   tools
+```
+
+- **Memory for models** depends on the machine: an NVIDIA card's VRAM (read with `nvidia-smi`), a dedicated AMD card's VRAM, three quarters of an integrated AMD GPU's VRAM plus shared memory, about two thirds of a Mac's memory, or half the RAM otherwise. NVIDIA boards that share memory with the CPU (Jetson, DGX Spark) get three quarters of RAM.
+- **Each model needs** its file size, plus about 1 GB of cache per 8k tokens of context, plus 0.5 GB. A model up to 80% of the memory *fits*, up to 100% is *tight*, more is *too big*. These are estimates: Model Runner doesn't report enough to be exact. A model Model Runner gives no size for is estimated from the size in its name (`4b`).
+- `/models` and the model picker show the same marks. Switching to a model that's too big warns you first. So does switching to one that fits on its own but not next to the models already loaded; burrow then offers to unload those, since Model Runner keeps every model it has loaded until it's told otherwise.
+- When you switch models, burrow unloads the one it was using, unless another app has used it since.
+- burrow skips the machine checks when Model Runner is on another machine (`--url`) or burrow runs in its Docker image. Inside WSL it can only read NVIDIA GPUs, since Model Runner runs on the Windows side; in a VM it reads the VM's memory, which is what Model Runner there gets. When burrow can't tell, it shows no marks and `/doctor` says why.
+- When it finds an NVIDIA card, `/doctor` also prints how to make sure Model Runner uses it: `docker model reinstall-runner --gpu cuda` on Docker Engine.
 
 ## Effort
 
@@ -135,10 +161,6 @@ The wrapper runs the 25 MB distroless image with `--network host` and your own u
 - `ai/smollm3`: fast 3B chat.
 - `ai/llama3.2`: fast chat.
 - `ai/smollm2`: tiny (360M) and very fast; good for testing.
-
-## GPU
-
-On this machine (Ryzen 7 5800H, Radeon Vega iGPU), Model Runner uses its **Vulkan** build, and the llama.cpp logs show the model layers on `Vulkan0`. Flash attention falls back to the CPU on this GPU, which is expected. ROCm is installed, but the iGPU (gfx90c) isn't an official ROCm target and the default runner image doesn't use ROCm, so nothing needs changing.
 
 ## Development
 
