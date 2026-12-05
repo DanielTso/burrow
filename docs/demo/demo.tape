@@ -18,6 +18,16 @@ Type "cd /tmp/burrow-demo/shop && export BURROW_HOME=/tmp/burrow-demo/home PS1='
 Enter
 Show
 
+Type "burrow --doctor"
+Sleep 400ms
+Enter
+Wait+Screen /Disk +models use/
+Sleep 5s
+Hide
+Type "clear"
+Enter
+Show
+
 Type "burrow -m qwen3"
 Sleep 400ms
 Enter
