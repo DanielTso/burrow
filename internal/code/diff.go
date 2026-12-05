@@ -16,7 +16,7 @@ func Unified(path, before, after string) string {
 	if before == after {
 		return ""
 	}
-	a, b := diffLines(before), diffLines(after)
+	a, b := splitLines(before), splitLines(after)
 	noNLa, noNLb := before != "" && !strings.HasSuffix(before, "\n"), after != "" && !strings.HasSuffix(after, "\n")
 	// The last lines differ in their newline: make them unequal so they show.
 	key := func(s []string, i int, noNL bool) string {
@@ -114,12 +114,4 @@ func rng(start, n int) string {
 		return fmt.Sprintf("%d,0", start)
 	}
 	return fmt.Sprintf("%d,%d", start+1, n)
-}
-
-func diffLines(s string) []string {
-	s = strings.TrimSuffix(s, "\n")
-	if s == "" {
-		return nil
-	}
-	return strings.Split(s, "\n")
 }

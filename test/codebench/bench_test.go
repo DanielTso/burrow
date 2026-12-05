@@ -21,6 +21,7 @@ import (
 	"burrow/internal/chat"
 	"burrow/internal/code"
 	"burrow/internal/dmr"
+	"burrow/internal/store"
 )
 
 type bug struct {
@@ -297,14 +298,19 @@ func TestCodeBench(t *testing.T) {
 		plant(t, dir, b)
 		r := row{order: order, model: m.id, bug: b.name}
 		ws, err := code.OpenWorkspace(dir, os.Getenv("HOME"))
+		var mem *store.Store
+		if err == nil {
+			mem, err = store.Open(":memory:")
+		}
 		if err != nil {
 			r.err = "harness: " + err.Error()
 		} else {
 			rc, ui := &recChat{cl: cl}, &benchUI{}
 			runner := &code.Runner{Chat: rc, Model: m.id, Window: m.window, WS: ws, Check: []string{"go", "build", "./..."},
-				Journal: code.NewMemJournal(), UI: ui}
+				Journal: mem, UI: ui}
 			res, err := runner.Run(ctx, b.task, []string{b.file})
 			ws.Close()
+			mem.Close()
 			if err != nil {
 				r.err = err.Error()
 			}

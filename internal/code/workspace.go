@@ -5,12 +5,17 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 )
+
+// OffLimits is the directory /code never reads, writes or completes.
+const OffLimits = ".git"
 
 // Workspace is the only way /code reads or writes files. Everything goes
 // through an os.Root, so nothing outside the working directory is reachable,
@@ -49,7 +54,7 @@ func (w *Workspace) Dir() string  { return w.dir }
 // workspace, and checks that it names a regular file inside it.
 func (w *Workspace) Rel(p string) (string, error) {
 	orig := strings.TrimSpace(p)
-	p = strings.TrimRight(orig, ",.;:")
+	p = trimPath(p)
 	if p == "" {
 		return "", fmt.Errorf("no such file: %s", orig)
 	}
@@ -68,7 +73,7 @@ func (w *Workspace) Rel(p string) (string, error) {
 		return "", fmt.Errorf("%s is outside this directory", orig)
 	}
 	for _, part := range strings.Split(p, "/") {
-		if part == ".git" {
+		if part == OffLimits {
 			return "", fmt.Errorf("/code doesn't touch .git: %s", p)
 		}
 	}
@@ -133,6 +138,37 @@ func (w *Workspace) WriteAtomic(rel, content string) error {
 		w.root.Remove(tmp)
 	}
 	return err
+}
+
+// WriteAll writes every file or none. If one can't be written, each file
+// already replaced is put back as it was, or removed if it didn't exist. A
+// file that exists but can't be read is not written, since it couldn't be
+// put back. The error starts with the failing path.
+func (w *Workspace) WriteAll(files []File) error {
+	type prior struct {
+		path, content string
+		existed       bool
+	}
+	var done []prior
+	for _, f := range files {
+		old, err := w.root.ReadFile(f.Path)
+		existed := err == nil
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			err = w.WriteAtomic(f.Path, f.Content)
+		}
+		if err != nil {
+			for _, d := range done {
+				if d.existed {
+					w.WriteAtomic(d.path, d.content)
+				} else {
+					w.root.Remove(d.path)
+				}
+			}
+			return fmt.Errorf("%s: %w", f.Path, err)
+		}
+		done = append(done, prior{f.Path, string(old), existed})
+	}
+	return nil
 }
 
 // SHA is the hex sha256 of s.

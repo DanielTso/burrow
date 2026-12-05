@@ -15,8 +15,6 @@ import (
 	"burrow/internal/ui"
 )
 
-const codeUsage = "usage: /code <what to fix> @file [@file…]"
-
 // parseCodeArgs splits "/code" arguments: @words are paths, the rest is the task.
 func parseCodeArgs(args string) (task string, paths []string) {
 	var words []string
@@ -47,13 +45,10 @@ func (a *App) home() string {
 	return h
 }
 
-// journal is the store, or memory for an incognito chat.
+// journal is the store, or the in-memory one for an incognito chat.
 func (a *App) journal() code.Journal {
-	if a.Sess != nil && a.Sess.Incognito {
-		if a.codeMemSess != a.Sess {
-			a.codeMem, a.codeMemSess = code.NewMemJournal(), a.Sess
-		}
-		return a.codeMem
+	if a.Sess.Incognito {
+		return a.incognitoStore
 	}
 	return a.Store
 }
@@ -97,11 +92,8 @@ func (a *App) checkFor(ws *code.Workspace, j code.Journal) ([]string, error) {
 
 func cmdCode(ctx context.Context, a *App, args string) error {
 	task, paths := parseCodeArgs(args)
-	switch {
-	case len(paths) > 3:
-		return errors.New("/code takes up to 3 files")
-	case len(paths) == 0 || task == "":
-		return errors.New(codeUsage)
+	if err := code.CheckArgs(task, paths); err != nil {
+		return err
 	}
 	ws, err := a.workspace()
 	if err != nil {
@@ -116,21 +108,23 @@ func cmdCode(ctx context.Context, a *App, args string) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
 	r := &code.Runner{Chat: a.Chat, Model: a.Sess.Model, Window: a.Sess.Caps.Context, WS: ws, Check: check, Journal: j, UI: replUI{a}}
-	_, err = r.Run(ctx, task, paths)
-	return err
+	res, err := r.Run(ctx, task, paths)
+	if err != nil {
+		return err
+	}
+	if res.Stop == "" {
+		a.okln(res.Summary(check))
+	} else {
+		a.dimln(res.Summary(check))
+	}
+	return nil
 }
 
 // replUI is the terminal side of /code.
 type replUI struct{ a *App }
 
 func (u replUI) Status(l string) { u.a.dimln(l) }
-func (u replUI) Say(l string) {
-	if s, ok := strings.CutPrefix(l, "✓ "); ok {
-		u.a.okln(s)
-		return
-	}
-	u.a.dimln(l)
-}
+func (u replUI) Say(l string)    { u.a.dimln(l) }
 func (u replUI) Writing() func() { return ui.Spinner(u.a.Term, func() string { return "writing…" }) }
 func (u replUI) ConfirmDiff(diff string) (bool, error) {
 	t := u.a.Term
@@ -154,47 +148,18 @@ func cmdUndo(ctx context.Context, a *App, _ string) error {
 		return err
 	}
 	defer ws.Close()
-	j := a.journal()
-	st, found, err := j.LastApplied(ws.Dir())
-	if err != nil {
-		return err
-	}
-	if !found {
-		a.dimln("nothing to undo here")
+	restored, err := code.Undo(ws, a.journal(), func(changed []string) (bool, error) {
+		return a.Pickers.Confirm(strings.Join(changed, ", ") + " changed since /code wrote it; undo anyway?")
+	})
+	switch {
+	case errors.Is(err, code.ErrNothingToUndo):
+		a.dimln(err.Error())
 		return nil
-	}
-	current := map[string]string{}
-	var changed []string
-	for _, f := range st.Files {
-		c, err := ws.Read(f.Path)
-		if err == nil {
-			current[f.Path] = c
-		}
-		if err != nil || code.SHA(c) != f.AfterSHA {
-			changed = append(changed, f.Path)
-		}
-	}
-	if len(changed) > 0 {
-		what := strings.Join(changed, ", ") + " changed"
-		ok, err := a.Pickers.Confirm(what + " since /code wrote it; undo anyway?")
-		if err != nil || !ok {
-			return err
-		}
-	}
-	var restored []string
-	for _, f := range st.Files {
-		if err := ws.WriteAtomic(f.Path, f.Before); err != nil {
-			for _, p := range restored {
-				ws.WriteAtomic(p, current[p])
-			}
-			return fmt.Errorf("couldn't restore %s: %w", f.Path, err)
-		}
-		restored = append(restored, f.Path)
-	}
-	if err := j.MarkUndone(st.ID); err != nil {
+	case err != nil:
 		return err
+	case restored != nil:
+		a.okln("restored " + strings.Join(restored, ", "))
 	}
-	a.okln("restored " + strings.Join(restored, ", "))
 	return nil
 }
 
@@ -216,7 +181,7 @@ func (a *App) completePath(word string) []string {
 	var out []string
 	for _, e := range ents {
 		n := e.Name()
-		if n == ".git" || (strings.HasPrefix(n, ".") && !strings.HasPrefix(prefix, ".")) || !strings.HasPrefix(n, prefix) {
+		if n == code.OffLimits || (strings.HasPrefix(n, ".") && !strings.HasPrefix(prefix, ".")) || !strings.HasPrefix(n, prefix) {
 			continue
 		}
 		if e.IsDir() {

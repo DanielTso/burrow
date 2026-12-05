@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"burrow/internal/dmr"
+	"burrow/internal/store"
 )
 
 type reply struct {
@@ -80,13 +81,24 @@ func (u *fakeUI) ConfirmDiff(d string) (bool, error) {
 	}
 	return c.ok, c.err
 }
-func (u *fakeUI) last() string { u.mu.Lock(); defer u.mu.Unlock(); return u.lines[len(u.lines)-1] }
+
+// stepLog is an in-memory store that also keeps every saved step, so tests
+// can see the steps that weren't applied.
+type stepLog struct {
+	*store.Store
+	steps []store.CodeStep
+}
+
+func (l *stepLog) SaveStep(st store.CodeStep) (int64, error) {
+	l.steps = append(l.steps, st)
+	return l.Store.SaveStep(st)
+}
 
 type rig struct {
 	r   *Runner
 	fc  *fakeChat
 	ui  *fakeUI
-	j   Journal
+	j   *stepLog
 	dir string
 }
 
@@ -97,7 +109,10 @@ func newRig(t *testing.T, files map[string]string, check []string, replies ...re
 		writeFile(t, filepath.Join(dir, p), c, 0o644)
 	}
 	ws := openWS(t, dir)
-	fc, ui, j := &fakeChat{replies: replies}, &fakeUI{}, NewMemJournal()
+	st, err := store.Open(":memory:")
+	require(t, err == nil, err)
+	t.Cleanup(func() { st.Close() })
+	fc, ui, j := &fakeChat{replies: replies}, &fakeUI{}, &stepLog{Store: st}
 	return &rig{r: &Runner{Chat: fc, Model: "docker.io/ai/qwen3:4b-instruct-2507", Window: 32768, WS: ws, Check: check, Journal: j, UI: ui},
 		fc: fc, ui: ui, j: j, dir: dir}
 }
@@ -123,7 +138,7 @@ func TestRunHappyPath(t *testing.T) {
 	require(t, g.read(t, "f.go") == strings.Replace(orig, "return 1", "return 2", 1), g.read(t, "f.go"))
 	st, ok, _ := g.j.LastApplied(g.dir)
 	require(t, ok && len(st.Files) == 1 && st.Files[0].Before == orig && st.Files[0].AfterSHA == SHA(g.read(t, "f.go")), st)
-	require(t, strings.HasPrefix(g.ui.last(), "✓ applied · true ok"), g.ui.last())
+	require(t, strings.HasPrefix(res.Summary(g.r.Check), "applied · true ok · 0s · 2.4k in (0 cached)"), res.Summary(g.r.Check))
 	require(t, len(g.ui.diffs) == 1 && strings.Contains(g.ui.diffs[0], "-\treturn 1\n+\treturn 2\n"), g.ui.diffs)
 }
 
@@ -167,12 +182,11 @@ func TestRunDiscardWritesNothing(t *testing.T) {
 	g := newRig(t, map[string]string{"f.go": orig}, nil, reply{content: edit("f.go", "\treturn 1\n", "\treturn 2\n")})
 	g.ui.confirms = []confirm{{ok: false}}
 	res, err := g.r.Run(context.Background(), "x", []string{"f.go"})
-	require(t, err == nil && !res.Applied && res.Stop == "discarded", res, err)
+	require(t, err == nil && !res.Applied && res.Stop == "discarded" && res.Summary(nil) == "discarded · 0s", res, err)
 	require(t, g.read(t, "f.go") == orig)
 	_, ok, _ := g.j.LastApplied(g.dir)
 	require(t, !ok)
-	mj := g.j.(*memJournal)
-	require(t, len(mj.steps) == 1 && !mj.steps[0].Applied, mj.steps)
+	require(t, len(g.j.steps) == 1 && !g.j.steps[0].Applied, g.j.steps)
 }
 
 func TestCancelAtConfirmWritesNothing(t *testing.T) {
@@ -181,7 +195,7 @@ func TestCancelAtConfirmWritesNothing(t *testing.T) {
 	res, err := g.r.Run(context.Background(), "x", []string{"f.go"})
 	require(t, err == nil && !res.Applied && res.Stop == "cancelled", res, err)
 	require(t, g.read(t, "f.go") == orig)
-	require(t, len(g.j.(*memJournal).steps) == 1, "the step is recorded as not applied")
+	require(t, len(g.j.steps) == 1, "the step is recorded as not applied")
 }
 
 // value.txt starts as "v=0"; the check prints the file and passes only on v=2.
@@ -197,7 +211,7 @@ func TestRunRepairIsFreshRequest(t *testing.T) {
 	require(t, len(rq[1]) == 2 && rq[1][0].Role == "system", rq[1])
 	u := rq[1][1].Content
 	require(t, strings.Contains(u, "v=1\n") && !strings.Contains(u, "v=0\n```") && strings.Contains(u, "Your edit was applied. The check failed:"), u)
-	require(t, len(g.j.(*memJournal).steps) == 2 && g.read(t, "value.txt") == "v=2\n")
+	require(t, len(g.j.steps) == 2 && g.read(t, "value.txt") == "v=2\n")
 }
 
 func TestRunAlreadyFailingCheckStops(t *testing.T) {
@@ -280,4 +294,23 @@ func TestRunTwoFiles(t *testing.T) {
 	require(t, len(g.ui.diffs) == 1 && strings.Contains(g.ui.diffs[0], "a/a.go") && strings.Contains(g.ui.diffs[0], "a/b.go"), g.ui.diffs)
 	st, ok, _ := g.j.LastApplied(g.dir)
 	require(t, ok && len(st.Files) == 2, st)
+}
+
+func TestRunNoChangeStops(t *testing.T) {
+	g := newRig(t, map[string]string{"f.go": orig}, nil, reply{content: edit("f.go", "\treturn 1\n", "\treturn 1\n")})
+	res, err := g.r.Run(context.Background(), "x", []string{"f.go"})
+	require(t, err == nil && !res.Applied && res.Requests == 1 && res.Stop == "the edits change nothing", res, err)
+	require(t, len(g.ui.diffs) == 0 && len(g.j.steps) == 0, g.ui.diffs)
+}
+
+func TestRunRepairsRunOut(t *testing.T) {
+	g := newRig(t, map[string]string{"value.txt": "v=0\n"}, []string{"sh", "-c", "date +%N; exit 1"},
+		reply{content: edit("value.txt", "v=0\n", "v=1\n")},
+		reply{content: edit("value.txt", "v=1\n", "v=2\n")},
+		reply{content: edit("value.txt", "v=2\n", "v=3\n")})
+	res, err := g.r.Run(context.Background(), "x", []string{"value.txt"})
+	require(t, err == nil && res.Applied && res.Requests == 3 && res.Stop == "the check still fails after 2 repairs", res, err)
+	require(t, res.CheckOK != nil && !*res.CheckOK && g.read(t, "value.txt") == "v=3\n", res)
+	steps := g.j.steps
+	require(t, len(steps) == 3 && steps[2].Applied && steps[2].Files[0].Before == "v=2\n", steps)
 }

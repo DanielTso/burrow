@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"burrow/internal/chat"
-	"burrow/internal/code"
 	"burrow/internal/config"
 	"burrow/internal/dmr"
 	"burrow/internal/memory"
@@ -59,8 +58,7 @@ type App struct {
 	configured    map[string]int // window in effect after trying an explicit context this run
 	discovered    map[string]int // context size Model Runner reported
 
-	codeMem     code.Journal  // /code's journal for an incognito session
-	codeMemSess *chat.Session // the session codeMem belongs to
+	incognitoStore *store.Store // /code's in-memory journal for the incognito chat
 }
 
 func (a *App) printf(format string, args ...any) { fmt.Fprintf(a.Term.Out, format, args...) }
@@ -216,6 +214,15 @@ func (a *App) StartSession(ctx context.Context, model string, incognito bool) er
 	s, err := chat.NewSession(a.Store, a.Chat, m.ID, caps, eff, mem, incognito)
 	if err != nil {
 		return err
+	}
+	if a.incognitoStore != nil {
+		a.incognitoStore.Close()
+		a.incognitoStore = nil
+	}
+	if incognito {
+		if a.incognitoStore, err = store.Open(":memory:"); err != nil {
+			return err
+		}
 	}
 	a.Sess = s
 	return nil

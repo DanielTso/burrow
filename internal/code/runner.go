@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"burrow/internal/chat"
@@ -20,7 +18,7 @@ type UI interface {
 	Status(line string)                    // a dim progress line
 	Writing() (stop func())                // the "writing…" spinner
 	ConfirmDiff(diff string) (bool, error) // show the diff, ask apply? [y/n]
-	Say(line string)                       // a one-line result
+	Say(line string)                       // a one-line warning
 }
 
 // Runner does one /code task. Go drives the steps; the model only ever
@@ -48,16 +46,41 @@ type Result struct {
 	Elapsed                    time.Duration
 }
 
+// MaxPaths is how many files one /code request may name.
+const MaxPaths = 3
+
+// Usage is /code's usage line.
+const Usage = "usage: /code <what to fix> @file [@file…]"
+
 const (
 	maxFileTokens = 4000
-	maxPaths      = 3
 	maxMissRetry  = 2
 	maxRepairs    = 2
 	maxRequests   = 5
 	replyTokens   = 700
+	missRoom      = 300 // feedback for one miss round, on top of the reply
+	windowMargin  = 64  // the margin every request keeps below the window
 )
 
+// CheckArgs refuses a request that can't run, before anything is opened.
+func CheckArgs(task string, paths []string) error {
+	switch {
+	case len(paths) > MaxPaths:
+		return fmt.Errorf("/code takes up to %d files", MaxPaths)
+	case len(paths) == 0 || task == "":
+		return errors.New(Usage)
+	}
+	return nil
+}
+
 var errStall = errors.New("stalled")
+
+// stopError ends a task without failing it; Run turns it into Result.Stop.
+type stopError string
+
+func (s stopError) Error() string { return string(s) }
+
+func stopf(format string, a ...any) error { return stopError(fmt.Sprintf(format, a...)) }
 
 func kTokens(n int) string {
 	if n < 1000 {
@@ -70,35 +93,41 @@ func kTokens(n int) string {
 type task struct {
 	*Runner
 	ctx   context.Context
+	now   func() time.Time
 	task  string
 	paths []string          // in the order given
 	cur   map[string]string // current content of each file
 	res   Result
 	seen  [][]Block // every edit set the model has sent
 	base  *baseline
-	// tokens for the step being built (reset after each journal save)
-	stepPrompt, stepCached, stepOut int
-	before                          map[string]string // the last write's original contents
-	stepStart                       time.Time
+	step  step // the journal entry being built
+}
+
+// step is what one journal entry records besides the edit itself.
+type step struct {
+	prompt, cached, out int
+	start               time.Time
+	before              map[string]string // the written files' original contents
 }
 
 type baseline struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	res    CheckResult
-	ok     bool // finished before the first write, so it saw the original files
+	cancel  context.CancelFunc
+	done    chan struct{}
+	res     CheckResult
+	ok      bool // finished before the first write, so it saw the original files
+	settled bool
 }
 
 // Run does the task on the named files. It returns an error only for a
-// refusal before any request, or a transport error; every other ending is
-// in Result.Stop.
+// refusal before any request, or a transport or write error; every other
+// ending is in Result.Stop.
 func (r *Runner) Run(ctx context.Context, taskText string, paths []string) (Result, error) {
 	now := r.Now
 	if now == nil {
 		now = time.Now
 	}
 	start := now()
-	t := &task{Runner: r, ctx: ctx, task: taskText, cur: map[string]string{}, stepStart: time.Now()}
+	t := &task{Runner: r, ctx: ctx, now: now, task: taskText, cur: map[string]string{}}
 	if err := t.load(paths); err != nil {
 		return Result{}, err
 	}
@@ -108,28 +137,29 @@ func (r *Runner) Run(ctx context.Context, taskText string, paths []string) (Resu
 	}
 	err := t.loop()
 	t.res.Elapsed = now().Sub(start)
-	if err != nil {
-		return t.res, err
+	if s, ok := errors.AsType[stopError](err); ok {
+		t.res.Stop, err = string(s), nil
 	}
-	secs := fmt.Sprintf("%ds", int(t.res.Elapsed.Round(time.Second)/time.Second))
-	if t.res.Stop == "" {
-		check := "no check"
-		if r.Check != nil {
-			check = strings.Join(r.Check, " ") + " ok"
-		}
-		r.UI.Say(fmt.Sprintf("✓ applied · %s · %s · %s in (%s cached)", check, secs, kTokens(t.res.PromptTokens), kTokens(t.res.CachedTokens)))
-	} else {
-		r.UI.Say(t.res.Stop + " · " + secs)
+	return t.res, err
+}
+
+// Summary is how the task ended, in one line for the owner. check is the
+// check the runner was given.
+func (res Result) Summary(check []string) string {
+	secs := fmt.Sprintf("%ds", int(res.Elapsed.Round(time.Second)/time.Second))
+	if res.Stop != "" {
+		return res.Stop + " · " + secs
 	}
-	return t.res, nil
+	c := "no check"
+	if check != nil {
+		c = strings.Join(check, " ") + " ok"
+	}
+	return fmt.Sprintf("applied · %s · %s · %s in (%s cached)", c, secs, kTokens(res.PromptTokens), kTokens(res.CachedTokens))
 }
 
 func (t *task) load(paths []string) error {
-	switch {
-	case len(paths) == 0:
-		return errors.New("usage: /code <what to fix> @file [@file…]")
-	case len(paths) > maxPaths:
-		return fmt.Errorf("/code takes up to %d files", maxPaths)
+	if err := CheckArgs(t.task, paths); err != nil {
+		return err
 	}
 	total, biggest, biggestN := 0, "", -1
 	for _, p := range paths {
@@ -156,10 +186,10 @@ func (t *task) load(paths []string) error {
 		if len(t.paths) > 1 && biggestN <= maxFileTokens {
 			name, n = strings.Join(t.paths, " + "), total
 		}
-		return fmt.Errorf("%s is ~%s tokens; /code handles files up to ~4k. Split it or name a smaller file.", name, kTokens(n))
+		return fmt.Errorf("%s is ~%s tokens; /code handles files up to ~%s. Split it or name a smaller file.", name, kTokens(n), kTokens(maxFileTokens))
 	}
 	if t.Window > 0 {
-		need := chat.EstimateTokens(SystemPrompt+UserMessage(t.files(), t.task)) + replyTokens + 300 + 64
+		need := chat.EstimateTokens(SystemPrompt+UserMessage(t.files(), t.task)) + replyTokens + missRoom + windowMargin
 		if need > t.Window {
 			return fmt.Errorf("this needs ~%s tokens; %s's context is %d", kTokens(need), chat.ShortName(t.Model), t.Window)
 		}
@@ -190,7 +220,7 @@ func (t *task) startBaseline() {
 // running would see the edited files, so it is stopped and left unknown.
 func (t *task) settleBaseline() {
 	b := t.base
-	if b == nil || b.ok {
+	if b == nil || b.settled {
 		return
 	}
 	select {
@@ -200,96 +230,95 @@ func (t *task) settleBaseline() {
 		b.cancel()
 		<-b.done
 	}
-	t.base = &baseline{cancel: func() {}, done: b.done, res: b.res, ok: b.ok}
+	b.settled = true
 }
 
+// loop runs edit rounds: get edits, confirm, write, check, and repair while
+// the check fails. Each round that reaches the confirm is journalled once.
 func (t *task) loop() error {
-	conv := []dmr.Message{{Role: "user", Content: UserMessage(t.files(), t.task)}}
-	repairs := 0
-	for {
-		blocks, raw, stop, err := t.getEdits(&conv)
-		if err != nil || stop != "" {
-			t.res.Stop = stop
+	prompt := UserMessage(t.files(), t.task)
+	for repairs := 0; ; repairs++ {
+		t.step = step{start: t.now()}
+		changed, raw, err := t.getEdits(prompt)
+		if err != nil {
 			return err
 		}
-		changed := t.apply(blocks)
-		if changed == nil {
-			return nil // t.res.Stop is set
+		if err := t.confirm(changed); err != nil {
+			t.save(nil, raw, nil)
+			return err
 		}
-		wrote, err := t.confirmAndWrite(changed, raw)
-		if err != nil || !wrote {
+		if err := t.write(changed); err != nil {
 			return err
 		}
 		if t.Check == nil {
+			t.save(changed, raw, nil)
 			return nil
 		}
-		check, stop := t.runCheck()
+		check, err := t.runCheck()
 		t.save(changed, raw, &check)
-		if stop != "" {
-			t.res.Stop = stop
-			return nil
-		}
-		if check.OK {
-			return nil
+		if err != nil || check.OK {
+			return err
 		}
 		if repairs == maxRepairs {
-			t.res.Stop = fmt.Sprintf("the check still fails after %d repairs", maxRepairs)
-			return nil
+			return stopf("the check still fails after %d repairs", maxRepairs)
 		}
-		repairs++
-		conv = []dmr.Message{{Role: "user", Content: UserMessage(t.files(), t.task) + "\n\n" + RepairMessage(check.Output)}}
+		prompt = UserMessage(t.files(), t.task) + "\n\n" + RepairMessage(check.Output)
 	}
 }
 
-// getEdits asks until it has blocks that apply to the files, within the
-// no-blocks, miss and request limits.
-func (t *task) getEdits(conv *[]dmr.Message) (blocks []Block, raw, stop string, err error) {
+// getEdits asks until the model's blocks apply to the files, within the
+// no-blocks, miss and request limits, and returns the new file contents.
+func (t *task) getEdits(prompt string) (map[string]string, string, error) {
+	conv := []dmr.Message{{Role: "user", Content: prompt}}
 	noBlocksRetried, misses := false, 0
 	var kept []Block // blocks that applied, while others are retried
 	for {
 		if t.res.Requests == maxRequests {
-			return nil, "", fmt.Sprintf("stopped after %d model requests", maxRequests), nil
+			return nil, "", stopf("stopped after %d model requests", maxRequests)
 		}
-		reply, stop, err := t.ask(*conv)
-		if err != nil || stop != "" {
-			return nil, "", stop, err
+		reply, err := t.ask(conv)
+		if err != nil {
+			return nil, "", err
 		}
 		got := Parse(reply)
 		if len(got) == 0 {
 			if noBlocksRetried {
-				return nil, "", "the model didn't reply with edits", nil
+				return nil, "", stopError("the model didn't reply with edits")
 			}
 			noBlocksRetried = true
-			*conv = append(*conv, dmr.Message{Role: "assistant", Content: reply}, dmr.Message{Role: "user", Content: NoBlocksMessage})
+			conv = append(conv, dmr.Message{Role: "assistant", Content: reply}, dmr.Message{Role: "user", Content: NoBlocksMessage})
 			continue
 		}
 		for _, s := range t.seen {
 			if SameEdits(s, got) {
-				return nil, "", "the model repeated the same edit; stopped", nil
+				return nil, "", stopError("the model repeated the same edit; stopped")
 			}
 		}
 		t.seen = append(t.seen, got)
 		all := append(slices.Clone(kept), got...)
-		if _, ms := Apply(t.cur, all); len(ms) > 0 {
-			if misses == maxMissRetry {
-				return nil, "", fmt.Sprintf("edits didn't match the file (%d tries)", misses+1), nil
+		changed, ms := Apply(t.cur, all)
+		if len(ms) == 0 {
+			if len(changed) == 0 {
+				return nil, "", stopError("the edits change nothing")
 			}
-			misses++
-			kept = kept[:0]
-			for _, b := range all {
-				if !slices.ContainsFunc(ms, func(m Miss) bool { return m.Block == b }) {
-					kept = append(kept, b)
-				}
-			}
-			*conv = append(*conv, dmr.Message{Role: "assistant", Content: reply}, dmr.Message{Role: "user", Content: MissMessage(ms)})
-			continue
+			return changed, reply, nil
 		}
-		return all, reply, "", nil
+		if misses == maxMissRetry {
+			return nil, "", stopf("edits didn't match the file (%d tries)", misses+1)
+		}
+		misses++
+		kept = kept[:0]
+		for _, b := range all {
+			if !slices.ContainsFunc(ms, func(m Miss) bool { return m.Block == b }) {
+				kept = append(kept, b)
+			}
+		}
+		conv = append(conv, dmr.Message{Role: "assistant", Content: reply}, dmr.Message{Role: "user", Content: MissMessage(ms)})
 	}
 }
 
 // ask sends one request, stopping it when no token arrives for Stall.
-func (t *task) ask(conv []dmr.Message) (string, string, error) {
+func (t *task) ask(conv []dmr.Message) (string, error) {
 	stall := t.Stall
 	if stall == 0 {
 		stall = 90 * time.Second
@@ -304,53 +333,37 @@ func (t *task) ask(conv []dmr.Message) (string, string, error) {
 
 	ctx, cancel := context.WithCancelCause(t.ctx)
 	defer cancel(nil)
-	var stalled atomic.Bool
-	timer := time.AfterFunc(stall, func() { stalled.Store(true); cancel(errStall) })
-	defer timer.Stop()
+	timer := time.AfterFunc(stall, func() { cancel(errStall) })
 	stop := t.UI.Writing()
-	var mu sync.Mutex
 	var b strings.Builder
 	t.res.Requests++
-	u, err := t.Chat.Stream(ctx, Request(t.Model, conv), func(d dmr.Delta) {
+	u, err := t.Chat.Stream(ctx, Request(t.Model, conv), func(d dmr.Delta) { // called on this goroutine
 		timer.Reset(stall)
-		mu.Lock()
 		b.WriteString(d.Content)
-		mu.Unlock()
 	})
+	timer.Stop()
 	stop()
 	t.res.PromptTokens += u.PromptTokens
 	t.res.CachedTokens += u.CachedTokens
-	t.stepPrompt += u.PromptTokens
-	t.stepCached += u.CachedTokens
-	t.stepOut += u.CompletionTokens
+	t.step.prompt += u.PromptTokens
+	t.step.cached += u.CachedTokens
+	t.step.out += u.CompletionTokens
 	switch {
-	case stalled.Load():
+	case errors.Is(context.Cause(ctx), errStall):
 		d := stall.String()
 		if stall%time.Second == 0 {
 			d = fmt.Sprintf("%ds", int(stall/time.Second))
 		}
-		return "", "no tokens for " + d + "; stopped", nil
+		return "", stopError("no tokens for " + d + "; stopped")
 	case t.ctx.Err() != nil:
-		return "", "cancelled", nil
+		return "", stopError("cancelled")
 	case err != nil:
 		if t.res.Requests == 1 {
-			return "", "", fmt.Errorf("%w — /model to pick another", err)
+			return "", fmt.Errorf("%w — /model to pick another", err)
 		}
-		return "", "", err
+		return "", err
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	return b.String(), "", nil
-}
-
-// apply works out the new file contents; nil (with Stop set) if nothing changes.
-func (t *task) apply(blocks []Block) map[string]string {
-	changed, _ := Apply(t.cur, blocks)
-	if len(changed) == 0 {
-		t.res.Stop = "the edits change nothing"
-		return nil
-	}
-	return changed
+	return b.String(), nil
 }
 
 func (t *task) changedPaths(changed map[string]string) []string {
@@ -363,87 +376,80 @@ func (t *task) changedPaths(changed map[string]string) []string {
 	return ps
 }
 
-func (t *task) confirmAndWrite(changed map[string]string, raw string) (bool, error) {
+// confirm shows the diff and asks; a no or a cancel ends the task.
+func (t *task) confirm(changed map[string]string) error {
 	var diff strings.Builder
 	for _, p := range t.changedPaths(changed) {
 		diff.WriteString(Unified(p, t.cur[p], changed[p]))
 	}
 	ok, err := t.UI.ConfirmDiff(diff.String())
-	if err != nil || t.ctx.Err() != nil || !ok {
-		t.save(nil, raw, nil)
-		t.res.Stop = "discarded"
-		if err != nil || t.ctx.Err() != nil {
-			t.res.Stop = "cancelled"
-		}
-		return false, nil
+	switch {
+	case err != nil || t.ctx.Err() != nil:
+		return stopError("cancelled")
+	case !ok:
+		return stopError("discarded")
 	}
+	return nil
+}
+
+// write replaces the changed files, all or none.
+func (t *task) write(changed map[string]string) error {
 	t.settleBaseline()
-	var written []string
-	for _, p := range t.changedPaths(changed) {
-		if err := t.WS.WriteAtomic(p, changed[p]); err != nil {
-			for _, w := range written {
-				t.WS.WriteAtomic(w, t.cur[w])
-			}
-			t.res.Stop = "couldn't write " + p
-			return false, fmt.Errorf("couldn't write %s: %w", p, err)
-		}
-		written = append(written, p)
+	paths := t.changedPaths(changed)
+	files := make([]File, len(paths))
+	for i, p := range paths {
+		files[i] = File{Path: p, Content: changed[p]}
 	}
-	t.before = map[string]string{}
-	for _, p := range written {
-		t.before[p] = t.cur[p]
+	if err := t.WS.WriteAll(files); err != nil {
+		return fmt.Errorf("couldn't write %w", err)
+	}
+	t.step.before = map[string]string{}
+	for _, p := range paths {
+		t.step.before[p] = t.cur[p]
 		t.cur[p] = changed[p]
 		if !slices.Contains(t.res.Changed, p) {
 			t.res.Changed = append(t.res.Changed, p)
 		}
 	}
 	t.res.Applied = true
-	if t.Check == nil {
-		t.save(changed, raw, nil)
-	}
-	return true, nil
+	return nil
 }
 
-// runCheck runs the check after a write; stop is set when the task ends here.
-func (t *task) runCheck() (CheckResult, string) {
+// runCheck runs the check after a write; a stopError means the task ends here.
+func (t *task) runCheck() (CheckResult, error) {
 	t.UI.Status("checking: " + strings.Join(t.Check, " ") + "…")
 	c := RunCheck(t.ctx, t.Check, t.WS.Dir())
-	ok := c.OK
-	t.res.CheckOK = &ok
+	t.res.CheckOK = c.Verdict()
 	switch {
-	case t.ctx.Err() != nil:
-		t.res.CheckOK = nil
-		return c, "check cancelled"
+	case c.Err != nil && t.ctx.Err() != nil:
+		return c, stopError("check cancelled")
 	case c.Err != nil:
-		t.res.CheckOK = nil
-		return c, "the check couldn't run: " + c.Err.Error()
+		return c, stopError("the check couldn't run: " + c.Err.Error())
 	case c.OK:
-		return c, ""
+		return c, nil
 	}
 	if b := t.base; b != nil && b.ok && !b.res.OK && strings.TrimSpace(b.res.Output) == strings.TrimSpace(c.Output) {
-		return c, "the check was already failing before this edit; not attempting repairs"
+		return c, stopError("the check was already failing before this edit; not attempting repairs")
 	}
-	return c, ""
+	return c, nil
 }
 
-// save journals one step: applied when changed is non-nil (the files just
-// written), not applied otherwise.
+// save journals the current step: applied when changed is non-nil (the
+// files just written), not applied otherwise.
 func (t *task) save(changed map[string]string, raw string, check *CheckResult) {
 	st := store.CodeStep{Dir: t.WS.Dir(), Task: t.task, Model: t.Model, Edits: raw,
-		PromptTokens: t.stepPrompt, CachedTokens: t.stepCached, CompletionTokens: t.stepOut}
-	if !t.stepStart.IsZero() {
-		st.Millis = time.Since(t.stepStart).Milliseconds()
-	}
-	t.stepPrompt, t.stepCached, t.stepOut, t.stepStart = 0, 0, 0, time.Now()
+		PromptTokens: t.step.prompt, CachedTokens: t.step.cached, CompletionTokens: t.step.out,
+		Millis: t.now().Sub(t.step.start).Milliseconds()}
 	if changed != nil {
 		st.Applied = true
 		for _, p := range t.changedPaths(changed) {
-			st.Files = append(st.Files, store.FileChange{Path: p, Before: t.before[p], AfterSHA: SHA(changed[p])})
+			st.Files = append(st.Files, store.FileChange{Path: p, Before: t.step.before[p], AfterSHA: SHA(changed[p])})
 		}
 	}
-	if check != nil && check.Err == nil && t.ctx.Err() == nil {
-		ok := check.OK
-		st.CheckOK, st.CheckOutput = &ok, check.Output
+	if check != nil {
+		if st.CheckOK = check.Verdict(); st.CheckOK != nil {
+			st.CheckOutput = check.Output
+		}
 	}
 	if _, err := t.Journal.SaveStep(st); err != nil {
 		t.UI.Say("couldn't record this step for /undo: " + err.Error())

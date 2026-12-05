@@ -113,7 +113,7 @@ func Request(model string, msgs []dmr.Message) dmr.ChatRequest {
 	return dmr.ChatRequest{
 		Model:              model,
 		Messages:           append([]dmr.Message{{Role: "system", Content: SystemPrompt}}, msgs...),
-		MaxTokens:          700,
+		MaxTokens:          replyTokens,
 		Temperature:        &t,
 		ChatTemplateKwargs: map[string]any{"enable_thinking": false},
 	}

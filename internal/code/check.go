@@ -36,6 +36,15 @@ type CheckResult struct {
 	Err    error
 }
 
+// Verdict is whether the check passed, or nil when it couldn't run to the end.
+func (c CheckResult) Verdict() *bool {
+	if c.Err != nil {
+		return nil
+	}
+	ok := c.OK
+	return &ok
+}
+
 // RunCheck runs argv in dir for at most 2 minutes.
 func RunCheck(parent context.Context, argv []string, dir string) CheckResult {
 	ctx, cancel := context.WithTimeout(parent, checkTimeout)

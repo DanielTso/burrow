@@ -2,6 +2,7 @@ package code
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"strings"
 )
@@ -68,9 +69,11 @@ func Parse(reply string) []Block {
 	return out
 }
 
-func cleanPath(p string) string {
-	return path.Clean(strings.TrimRight(strings.TrimSpace(p), ",.;:"))
-}
+// trimPath drops the space and trailing punctuation that cling to a path
+// written in a sentence, by the owner ("@a.go,") or by the model.
+func trimPath(p string) string { return strings.TrimRight(strings.TrimSpace(p), ",.;:") }
+
+func cleanPath(p string) string { return path.Clean(trimPath(p)) }
 
 // SameEdits reports whether two replies asked for the same edits.
 func SameEdits(a, b []Block) bool {
@@ -228,13 +231,11 @@ func applyOne(content string, b Block) (string, string, string) {
 	return s, "", ""
 }
 
-// Apply applies the blocks in order. It returns the new content of each
-// changed file, or every miss (and then nothing is applied).
+// Apply applies the blocks in order to files, which are keyed by clean
+// relative paths (as Workspace.Rel returns them). It returns the new content
+// of each changed file, or every miss (and then nothing is applied).
 func Apply(files map[string]string, blocks []Block) (map[string]string, []Miss) {
-	cur := map[string]string{}
-	for p, c := range files {
-		cur[cleanPath(p)] = c
-	}
+	cur := maps.Clone(files)
 	var misses []Miss
 	for _, b := range blocks {
 		p := cleanPath(b.Path)
@@ -255,7 +256,7 @@ func Apply(files map[string]string, blocks []Block) (map[string]string, []Miss) 
 	}
 	out := map[string]string{}
 	for p, c := range files {
-		if n := cur[cleanPath(p)]; n != c {
+		if n := cur[p]; n != c {
 			out[p] = n
 		}
 	}

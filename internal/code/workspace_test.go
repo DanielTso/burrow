@@ -79,3 +79,26 @@ func TestWriteAtomicKeepsMode(t *testing.T) {
 func TestSHA(t *testing.T) {
 	require(t, SHA("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", SHA(""))
 }
+
+func TestWriteAllPutsBackOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "a.txt"), "old\n", 0o644)
+	require(t, os.Mkdir(filepath.Join(dir, "sub"), 0o755) == nil) // can't be written as a file
+	w := openWS(t, dir)
+	err := w.WriteAll([]File{{Path: "a.txt", Content: "new\n"}, {Path: "made.txt", Content: "x\n"}, {Path: "sub", Content: "y\n"}})
+	require(t, err != nil && strings.HasPrefix(err.Error(), "sub: "), err)
+	b, _ := os.ReadFile(filepath.Join(dir, "a.txt"))
+	require(t, string(b) == "old\n", string(b))
+	_, err = os.Stat(filepath.Join(dir, "made.txt"))
+	require(t, os.IsNotExist(err), "a file WriteAll created is removed again", err)
+}
+
+func TestWriteAllWritesEveryFile(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "a.txt"), "old\n", 0o644)
+	w := openWS(t, dir)
+	require(t, w.WriteAll([]File{{Path: "a.txt", Content: "new\n"}, {Path: "b.txt", Content: "b\n"}}) == nil)
+	a, _ := os.ReadFile(filepath.Join(dir, "a.txt"))
+	b, _ := os.ReadFile(filepath.Join(dir, "b.txt"))
+	require(t, string(a) == "new\n" && string(b) == "b\n", string(a), string(b))
+}
