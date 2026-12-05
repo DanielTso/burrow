@@ -1,0 +1,49 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+**burrow**: a terminal chat client for models served by local **Docker Model Runner (DMR)**. One static Go binary (`CGO_ENABLED=0`, pure-Go SQLite via `modernc.org/sqlite`). The Go module is named `burrow` (imports look like `burrow/internal/chat`), although the directory is `mistral/`. User-facing docs are in `README.md`. The design spec is `docs/superpowers/specs/2026-11-28-burrow-design.md`, and the v1.1 + `/code` spec sits next to it. Implementation plans are in `docs/superpowers/plans/`.
+
+## Commands
+
+```sh
+make build        # ./burrow (static, version from git describe)
+make install      # build + copy to ~/.local/bin
+make test         # go test ./...  (unit tests, no Model Runner needed)
+make vet vuln     # go vet + govulncheck
+make integration  # go test -tags integration ./test/...  (needs DMR running + ai/smollm2 pulled)
+make code-bench   # /code benchmark against real models, 20–40 min; BUGS=n, BENCH_OUT=file, BENCH_MODELS=a,b, BENCH_REPEAT=model
+
+go test ./internal/chat -run TestParseEffort      # single test
+```
+
+Integration and benchmark tests sit behind build tags (`integration`, `codebench`), so `go test ./...` never touches DMR. The bench plants bugs in throwaway copies of this repo and uses existing unit tests as judges. Renaming or removing tests listed in `test/codebench/bench_test.go` (e.g. `TestShortNameAndNormalize`, `TestParseEffort`, `TestCapsSmallM`) breaks it.
+
+## Architecture
+
+Flow: `cmd/burrow/main.go` parses flags and loads config, resolves the DMR URL, opens the store, and builds a `repl.App`. It then runs either `oneShotRun` (`-p`, or stdin that isn't a TTY) or `repl.Run`.
+
+- `internal/dmr`: HTTP client for DMR (OpenAI-style streaming chat, model list/pull/delete/unload, `Configure` for context size and reasoning budget). **Standard library only.** `Resolve` probes `DefaultCandidates` (localhost, `model-runner.docker.internal`, `172.17.0.1`) unless `--url`, `BURROW_DMR_URL` or the config sets one.
+- `internal/chat`: the conversation core, independent of any UI. `Session` keeps history and fits it into the context window (`fit`/`trim`, token estimate is `len/3`). It streams through the `Chatter` interface and saves to the store. `Caps` holds what burrow believes a model can do (thinking, tools, params, context), guessed from DMR metadata and the model name, with `[models."…"]` config overrides matched case-insensitively. `Effort` maps to a thinking budget on thinking models (which needs a DMR reconfigure, so the model reloads) or to max_tokens + temperature on other models. `names.go` resolves short names (`Match`: `qwen3` → full ref, no tag → `:latest`, ambiguous → error listing candidates).
+- `internal/repl`: `App` holds all runtime state. `loop.go` is the read/turn loop, with readline when stdin is a TTY and a scanner otherwise. `commands.go` holds the slash commands, which match on unique prefixes. `code.go` wires `/code` and `/undo` to the terminal (args, check approval, printing); the logic lives in `internal/code`. Interactive prompts go through the `Pickers` interface so tests can fake them.
+- `internal/code`: `/code`, where Go drives every step and the model only replies with SEARCH/REPLACE edit blocks. `Runner` loads files, asks the model, applies the edits, shows the diff, confirms, writes, runs a check, and allows up to 2 repairs. Hard limits are constants at the top of `runner.go`. `Workspace` is the **only** file access path: it goes through `os.Root`, so nothing outside the cwd (or `.git`) is reachable, symlinks included. `CheckArgv` builds the check command as argv (no shell) and rejects shell metacharacters. `Journal` records steps for `/undo` plus per-directory check approvals; it is always a `*store.Store`, an in-memory one (`store.Open(":memory:")`) for incognito chats. Multi-file writes go through `Workspace.WriteAll` (all or none), used by both the runner and `Undo`. Normal endings travel as a private `stopError` and surface as `Result.Stop`; the caller prints `Result.Summary`.
+- `internal/store`: one SQLite file with sessions, messages, and code steps/approvals (`code.go`), migrated on `Open`.
+- `internal/memory`: `USER.md` facts and end-of-chat reflection. Nothing is saved without user approval, and only models ≥3B params (`MinReflectParamsB`) may suggest facts unless `memory.reflect_model` is set.
+- `internal/ui`: Lip Gloss styles, huh pickers, and `StreamRenderer`. Output is inline, never full-screen. Markdown renders block by block with Glamour: the unfinished block shows as plain text and is redrawn in place when it closes.
+- `internal/config`: `config.toml` loading (unknown keys warn, never error) and path resolution (`BURROW_HOME` relocates everything).
+
+`BURROW_DOCKER=1` (set in the Dockerfile) disables `/code`.
+
+## Constraints from the design spec
+
+- Talk to nothing but the local DMR: no telemetry, no other network calls.
+- Config keys and command names are stable. Never rename them; add new ones instead.
+- Keep dependencies few. `internal/dmr` stays stdlib-only.
+- `/code` never touches files outside the working directory, never runs a shell, and writes only after the user says yes.
+- Target models are small (0.5B–8B), so don't assume a big model.
+
+## Test conventions
+
+No test framework. Each package defines its own `require(t, ok, msg...)` helper and fakes (`fakeChat` for `chat.Chatter`, fake `Pickers`/`code.UI`). Tests named `review_test.go` hold regressions from review passes, and their comments refer to finding ids (e.g. "Final review I5").
