@@ -54,10 +54,16 @@ type fakePickers struct {
 	confirm bool
 	edit    string
 	asked   []string
+	model   string            // PickModel's answer; empty: no picker
+	notes   map[string]string // what PickModel was last given
 }
 
-func (p *fakePickers) PickModel([]dmr.Model, string) (string, error) {
-	return "", errors.New("no picker")
+func (p *fakePickers) PickModel(_ []dmr.Model, _ string, notes map[string]string) (string, error) {
+	p.notes = notes
+	if p.model == "" {
+		return "", errors.New("no picker")
+	}
+	return p.model, nil
 }
 func (p *fakePickers) PickEffort(chat.Effort) (chat.Effort, error) {
 	return "", errors.New("no picker")
@@ -87,6 +93,9 @@ type fakeRunner struct {
 	busy      bool // POST _configure answers 409 until an unload
 	posts     []string
 	unloads   int
+	unloaded  []string          // models named in unload requests
+	unloadErr bool              // unload answers 500
+	get       map[string]string // other GET paths -> JSON body (everything else 404s)
 }
 
 func (f *fakeRunner) server(t *testing.T) *httptest.Server {
@@ -116,10 +125,23 @@ func (f *fakeRunner) server(t *testing.T) *httptest.Server {
 			}
 			w.WriteHeader(http.StatusAccepted)
 		case "/engines/unload":
+			if f.unloadErr {
+				http.Error(w, "boom", http.StatusInternalServerError)
+				return
+			}
+			var req struct {
+				Models []string `json:"models"`
+			}
+			json.NewDecoder(r.Body).Decode(&req)
 			f.unloads++
+			f.unloaded = append(f.unloaded, req.Models...)
 			f.busy = false
 			io.WriteString(w, `{"unloaded_runners":1}`)
 		default:
+			if body, ok := f.get[r.URL.Path]; ok && r.Method == http.MethodGet {
+				io.WriteString(w, body)
+				return
+			}
 			http.NotFound(w, r)
 		}
 	}))

@@ -14,6 +14,7 @@ import (
 	"burrow/internal/chat"
 	"burrow/internal/dmr"
 	"burrow/internal/export"
+	"burrow/internal/hw"
 	"burrow/internal/memory"
 	"burrow/internal/ui"
 )
@@ -30,6 +31,7 @@ func Registry() []Command {
 	return []Command{
 		{"model", "[name]", "switch model (picker if no name)", cmdModel},
 		{"models", "", "list local models", cmdModels},
+		{"doctor", "", "check this machine and Model Runner before running local models", cmdDoctor},
 		{"pull", "<ref>", "download or update a model, e.g. /pull ai/qwen3:4b", cmdPull},
 		{"rm", "<ref>", "delete a local model", cmdRm},
 		{"effort", "[off|low|med|high]", "how hard the model works", cmdEffort},
@@ -95,7 +97,7 @@ func cmdModel(ctx context.Context, a *App, args string) error {
 		if len(a.Models) == 0 {
 			return errors.New("no models yet — try: /pull ai/qwen3:4b")
 		}
-		id, err := a.Pickers.PickModel(a.Models, a.Sess.Model)
+		id, err := a.PickModel(a.Sess.Model)
 		if err != nil {
 			return err
 		}
@@ -105,6 +107,7 @@ func cmdModel(ctx context.Context, a *App, args string) error {
 	if err != nil {
 		return err
 	}
+	a.leave(ctx, a.Sess.Model, m.ID)
 	caps := a.useModel(ctx, m, a.Sess.Effort)
 	a.Sess.SwitchModel(m.ID, caps)
 	a.okln("switched to " + m.ID + " · " + chat.Describe(a.Sess.Effort, caps))
@@ -122,7 +125,11 @@ func capsLabel(c chat.Caps) string {
 	return strings.Join(p, " · ")
 }
 
-func cmdModels(ctx context.Context, a *App, _ string) error {
+func cmdModels(ctx context.Context, a *App, _ string) error { return listModels(ctx, a, true) }
+
+// listModels prints the local models. With HW known, each row says whether
+// the model fits this machine, and header adds the memory line above them.
+func listModels(ctx context.Context, a *App, header bool) error {
 	if err := a.RefreshModels(ctx); err != nil {
 		return err
 	}
@@ -130,14 +137,34 @@ func cmdModels(ctx context.Context, a *App, _ string) error {
 		a.dimln("no models yet — try: /pull ai/qwen3:4b")
 		return nil
 	}
+	if header && a.HW != nil {
+		a.dimln(fmt.Sprintf("memory for models: ~%s (%s)", hw.GB(a.HW.Budget), a.HW.Desc))
+	}
+	w := ui.IDWidth(a.Models)
 	for _, m := range a.Models {
 		mark := "  "
 		if a.Sess != nil && m.ID == a.Sess.Model {
 			mark = "* "
 		}
-		a.printf("%s%-28s %10s %9s  %s\n", mark, m.ID, m.Size, m.Params, a.Term.Dim(capsLabel(a.capsFor(m))))
+		a.printf("%s%-*s %10s %9s  %s%s\n", mark, w, m.ID, m.Size, m.Params, a.fitCell(m), a.Term.Dim(capsLabel(a.capsFor(m))))
 	}
 	return nil
+}
+
+// fitCell is a model's fit column, padded to a fixed width; empty when HW is nil.
+func (a *App) fitCell(m dmr.Model) string {
+	if a.HW == nil {
+		return ""
+	}
+	f := a.fit(m)
+	label := f.String()
+	switch f {
+	case hw.Tight:
+		label = a.Term.Dim(label)
+	case hw.TooBig:
+		label = a.Term.Warn(label)
+	}
+	return label + strings.Repeat(" ", max(0, 8-len(f.String())))
 }
 
 func cmdPull(ctx context.Context, a *App, args string) error {
@@ -278,8 +305,9 @@ func cmdResume(ctx context.Context, a *App, args string) error {
 	if err != nil { // model gone: keep the current one
 		m, _ = a.resolveModel(a.Sess.Model)
 	}
+	a.leave(ctx, a.Sess.Model, m.ID)
 	caps := a.useModel(ctx, m, a.Sess.Effort)
-	s, err := chat.Resume(a.Store, a.Chat, sess.ID, caps, a.Sess.Effort, a.memoryText())
+	s, err := chat.Resume(a.Store, a.chatter(), sess.ID, caps, a.Sess.Effort, a.memoryText())
 	if err != nil {
 		return err
 	}
@@ -535,7 +563,7 @@ func reflect(ctx context.Context, a *App, explicit bool) error {
 	defer stopSig()
 	existing, _ := a.Mem.Facts()
 	stop := ui.Spinner(a.Term, func() string { return "looking for things worth remembering…" })
-	facts, err := memory.Reflect(rctx, a.Chat, model, s.History, existing, window)
+	facts, err := memory.Reflect(rctx, a.chatter(), model, s.History, existing, window)
 	stop()
 	if rctx.Err() != nil && ctx.Err() == nil {
 		a.dimln("(skipped)")

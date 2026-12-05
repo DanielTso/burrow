@@ -168,3 +168,9 @@ func TestDiffColoursKeepTabs(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestWarnIsErrWithoutTheCross(t *testing.T) {
+	plain, rich := Term{}, Term{Rich: true}
+	require(t, plain.Warn("too big") == "too big" && plain.Err("x") == "✗ x", plain.Warn("too big"))
+	require(t, strings.Contains(rich.Warn("too big"), "too big") && !strings.Contains(rich.Warn("too big"), "✗"), rich.Warn("too big"))
+}

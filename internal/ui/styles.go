@@ -76,11 +76,13 @@ func (t Term) paint(s lipgloss.Style, text string) string {
 	return s.Render(text)
 }
 
-// Dim, Accent, OK and Err style one line of text (plain when not rich).
+// Dim, Accent, OK, Err and Warn style one line of text (plain when not rich).
+// Warn is Err's red without the cross, for a note that isn't a failure.
 func (t Term) Dim(s string) string    { return t.paint(dim, s) }
 func (t Term) Accent(s string) string { return t.paint(accent, s) }
 func (t Term) OK(s string) string     { return t.paint(good, "✓ "+s) }
 func (t Term) Err(s string) string    { return t.paint(bad, "✗ "+s) }
+func (t Term) Warn(s string) string   { return t.paint(bad, s) }
 
 // Added and Removed colour diff lines (plain when not rich).
 // Tabs are kept, so changed lines line up with the context lines.

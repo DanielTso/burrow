@@ -116,7 +116,7 @@ func cmdCode(ctx context.Context, a *App, args string) error {
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
-	r := &code.Runner{Chat: a.Chat, Model: a.Sess.Model, Window: a.Sess.Caps.Context, WS: ws, Check: check, Journal: j, UI: replUI{a}}
+	r := &code.Runner{Chat: a.chatter(), Model: a.Sess.Model, Window: a.Sess.Caps.Context, WS: ws, Check: check, Journal: j, UI: replUI{a}}
 	res, err := r.Run(ctx, task, paths)
 	if err != nil {
 		return err

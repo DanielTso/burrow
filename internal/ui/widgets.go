@@ -92,14 +92,28 @@ func StatusBar(t Term, model, effortDesc string, memoryOn bool, cwd string) stri
 	return t.Accent(shortModel(model)) + t.Dim(" · "+effortDesc+" · "+mem+" · "+cwd)
 }
 
+// IDWidth is the width of the longest model id, so model lists line up.
+func IDWidth(models []dmr.Model) int {
+	w := 0
+	for _, m := range models {
+		w = max(w, len(m.ID))
+	}
+	return w
+}
+
 // --- interactive pickers (huh) — kept thin and untested ---
 
-// PickModel shows an arrow-key list of local models.
-func PickModel(models []dmr.Model, current string) (string, error) {
+// PickModel shows an arrow-key list of local models. notes (by model id) add
+// a remark to a row, like "· too big".
+func PickModel(models []dmr.Model, current string, notes map[string]string) (string, error) {
 	choice := current
 	opts := make([]huh.Option[string], 0, len(models))
+	w := IDWidth(models)
 	for _, m := range models {
-		label := fmt.Sprintf("%-28s %8s  %s", m.ID, m.Size, m.Params)
+		label := fmt.Sprintf("%-*s %10s  %s", w, m.ID, m.Size, m.Params)
+		if note := notes[m.ID]; note != "" {
+			label = fmt.Sprintf("%-*s %10s  %-9s · %s", w, m.ID, m.Size, m.Params, note)
+		}
 		opts = append(opts, huh.NewOption(label, m.ID).Selected(m.ID == current))
 	}
 	err := huh.NewForm(huh.NewGroup(huh.NewSelect[string]().Title("Pick a model").Options(opts...).Value(&choice))).Run()

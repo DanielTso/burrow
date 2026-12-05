@@ -44,6 +44,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, env func(stri
 	noMemory := fs.Bool("no-memory", false, "don't read or write memory, don't save this chat")
 	plain := fs.Bool("plain", false, "no colors or formatting")
 	showVersion := fs.Bool("version", false, "print version and exit")
+	doctor := fs.Bool("doctor", false, "check this machine and Model Runner for running local models, then exit")
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "usage: burrow [flags]            interactive chat\n       burrow -p \"question\"     one answer, then exit\n       cat file | burrow -p \"summarize\"\n\nflags:\n")
 		fs.PrintDefaults()
@@ -113,6 +114,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, env func(stri
 		return fail(1, "%v", err)
 	}
 	client := dmr.New(base)
+	if *doctor {
+		a := &repl.App{Cfg: cfg, DMR: client, Term: t, Getenv: env}
+		a.DetectHW()
+		if err := repl.Doctor(ctx, a); err != nil {
+			return fail(1, "%v", err)
+		}
+		return 0
+	}
 
 	st, err := store.Open(paths.DB)
 	if err != nil {
@@ -125,6 +134,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, env func(stri
 		Mem:     memory.Memory{Path: paths.MemoryFile, MaxTokens: cfg.Memory.MaxTokens},
 		Pickers: repl.TermPickers{}, Getenv: env,
 	}
+	a.DetectHW()
 	if oneShot {
 		a.Err = stderr // keep diagnostics out of the answer
 	}
@@ -143,7 +153,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, env func(stri
 		if oneShot { // the picker needs a terminal, not colour (NO_COLOR / --plain still get it)
 			return fail(1, "no model selected; use -m <model> (see: docker model ls)")
 		}
-		if chosen, err = a.Pickers.PickModel(a.Models, ""); err != nil {
+		if chosen, err = a.PickModel(""); err != nil {
 			return fail(1, "%v", err)
 		}
 	}

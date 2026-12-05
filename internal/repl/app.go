@@ -9,10 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"burrow/internal/chat"
 	"burrow/internal/config"
 	"burrow/internal/dmr"
+	"burrow/internal/hw"
 	"burrow/internal/memory"
 	"burrow/internal/store"
 	"burrow/internal/ui"
@@ -20,7 +22,8 @@ import (
 
 // Pickers are the interactive prompts, behind an interface so tests can fake them.
 type Pickers interface {
-	PickModel(models []dmr.Model, current string) (string, error)
+	// PickModel shows the models; notes maps a model id to a short remark for its row.
+	PickModel(models []dmr.Model, current string, notes map[string]string) (string, error)
 	PickEffort(current chat.Effort) (chat.Effort, error)
 	PickIndex(title string, items []string) (int, error)
 	Confirm(prompt string) (bool, error)
@@ -30,11 +33,13 @@ type Pickers interface {
 // TermPickers uses the real huh prompts.
 type TermPickers struct{}
 
-func (TermPickers) PickModel(m []dmr.Model, c string) (string, error) { return ui.PickModel(m, c) }
-func (TermPickers) PickEffort(c chat.Effort) (chat.Effort, error)     { return ui.PickEffort(c) }
-func (TermPickers) PickIndex(t string, i []string) (int, error)       { return ui.PickIndex(t, i) }
-func (TermPickers) Confirm(p string) (bool, error)                    { return ui.Confirm(p) }
-func (TermPickers) EditLine(t, s string) (string, error)              { return ui.EditLine(t, s) }
+func (TermPickers) PickModel(m []dmr.Model, c string, notes map[string]string) (string, error) {
+	return ui.PickModel(m, c, notes)
+}
+func (TermPickers) PickEffort(c chat.Effort) (chat.Effort, error) { return ui.PickEffort(c) }
+func (TermPickers) PickIndex(t string, i []string) (int, error)   { return ui.PickIndex(t, i) }
+func (TermPickers) Confirm(p string) (bool, error)                { return ui.Confirm(p) }
+func (TermPickers) EditLine(t, s string) (string, error)          { return ui.EditLine(t, s) }
 
 // App is everything a running burrow needs.
 type App struct {
@@ -50,13 +55,15 @@ type App struct {
 	In      io.Reader // input when not a terminal (tests, pipes)
 	Err     io.Writer // diagnostics (stderr in one-shot); nil = Term.Out
 	Cwd     string
+	HW      *hw.Memory // memory models can use here; nil when unknown or Model Runner is elsewhere
 
 	Sess          *chat.Session
 	Models        []dmr.Model
 	LastReasoning string
 	ThinkAlways   bool
-	configured    map[string]int // window in effect after trying an explicit context this run
-	discovered    map[string]int // context size Model Runner reported
+	configured    map[string]int       // window in effect after trying an explicit context this run
+	discovered    map[string]int       // context size Model Runner reported
+	usedAt        map[string]time.Time // when burrow last finished using each model (see markUsed)
 
 	incognitoStore *store.Store // /code's in-memory journal for the incognito chat
 }
@@ -97,14 +104,23 @@ func (a *App) capsFor(m dmr.Model) chat.Caps {
 // Model Runner has one.
 const fallbackContext = 8192
 
-// useModel works out a model's caps for a session. The context window is
-// the user's (config) when set, else what Model Runner has stored, else 8k.
+// useModel works out a model's caps for a session and warns when the model
+// won't fit this machine at the window it settled on. Every way into a model
+// (start, /model, /resume) goes through here.
+func (a *App) useModel(ctx context.Context, m dmr.Model, eff chat.Effort) chat.Caps {
+	caps := a.settleContext(ctx, m, eff)
+	a.warnIfTooBig(ctx, m, caps.Context)
+	return caps
+}
+
+// settleContext sets the context window: the user's (config) when set, else
+// what Model Runner has stored, else 8k.
 // burrow configures Model Runner to apply an explicit context that differs,
 // or the 8k fallback when Model Runner has none: without a context size,
 // llama.cpp sizes its cache to fill the GPU's free memory, which can starve
 // the desktop on a shared-memory GPU. It never unloads a model another app
 // may be using.
-func (a *App) useModel(ctx context.Context, m dmr.Model, eff chat.Effort) chat.Caps {
+func (a *App) settleContext(ctx context.Context, m dmr.Model, eff chat.Effort) chat.Caps {
 	caps := a.capsFor(m)
 	if a.discovered == nil {
 		a.discovered, a.configured = map[string]int{}, map[string]int{}
@@ -215,7 +231,7 @@ func (a *App) StartSession(ctx context.Context, model string, incognito bool) er
 	if !incognito {
 		mem = a.memoryText()
 	}
-	s, err := chat.NewSession(a.Store, a.Chat, m.ID, caps, eff, mem, incognito)
+	s, err := chat.NewSession(a.Store, a.chatter(), m.ID, caps, eff, mem, incognito)
 	if err != nil {
 		return err
 	}

@@ -105,3 +105,23 @@ func TestVersionFlag(t *testing.T) {
 	code := run([]string{"--version"}, strings.NewReader(""), &out, &errb, env(t))
 	require(t, code == 0 && strings.HasPrefix(out.String(), "burrow "), code, out.String())
 }
+
+func TestDoctorFlagPrintsReportAndExits(t *testing.T) {
+	srv := fakeDMR(t, nil) // answers the model list only: the other rows say unknown
+	var out, errb bytes.Buffer
+	code := run([]string{"--doctor", "--url", srv.URL}, strings.NewReader(""), &out, &errb, env(t))
+	require(t, code == 0, code, errb.String())
+	s := out.String()
+	require(t, strings.Contains(s, "Model Runner   version unknown at "+srv.URL) && strings.Contains(s, "Loaded         unknown") &&
+		strings.Contains(s, "Memory         ") && strings.Contains(s, "ai/smollm2"), s)
+}
+
+func TestDoctorFlagExits1WhenModelRunnerIsDown(t *testing.T) {
+	l, _ := net.Listen("tcp", "127.0.0.1:0")
+	addr := l.Addr().String()
+	l.Close()
+	var out, errb bytes.Buffer
+	code := run([]string{"--doctor", "--url", "http://" + addr}, strings.NewReader(""), &out, &errb, env(t))
+	require(t, code == 1 && strings.Contains(out.String(), "not reachable at http://"+addr) &&
+		strings.Contains(errb.String(), "not reachable"), code, out.String(), errb.String())
+}
