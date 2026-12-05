@@ -58,25 +58,28 @@ func TestBadTOMLErrors(t *testing.T) {
 	require(t, err != nil)
 }
 
+// fp writes a slash path the way this OS does (backslashes on Windows).
+func fp(p string) string { return filepath.FromSlash(p) }
+
 func TestPathsBurrowHome(t *testing.T) {
 	p := ResolvePaths(envMap{"BURROW_HOME": "/data"}.get, "/home/u")
-	require(t, p.DB == "/data/burrow.db" && p.MemoryFile == "/data/memory/USER.md" &&
-		p.ExportDir == "/data/exports" && p.ConfigFile == "/data/config.toml" &&
-		p.HistoryFile == "/data/history", p)
+	require(t, p.DB == fp("/data/burrow.db") && p.MemoryFile == fp("/data/memory/USER.md") &&
+		p.ExportDir == fp("/data/exports") && p.ConfigFile == fp("/data/config.toml") &&
+		p.HistoryFile == fp("/data/history"), p)
 }
 
 func TestPathsXDGDefaults(t *testing.T) {
 	p := ResolvePaths(envMap{}.get, "/home/u")
-	require(t, p.ConfigFile == "/home/u/.config/burrow/config.toml" &&
-		p.DB == "/home/u/.local/share/burrow/burrow.db" &&
-		p.MemoryFile == "/home/u/.config/burrow/memory/USER.md" &&
-		p.ExportDir == "/home/u/burrow/exports" &&
-		p.HistoryFile == "/home/u/.local/share/burrow/history", p)
+	require(t, p.ConfigFile == fp("/home/u/.config/burrow/config.toml") &&
+		p.DB == fp("/home/u/.local/share/burrow/burrow.db") &&
+		p.MemoryFile == fp("/home/u/.config/burrow/memory/USER.md") &&
+		p.ExportDir == fp("/home/u/burrow/exports") &&
+		p.HistoryFile == fp("/home/u/.local/share/burrow/history"), p)
 }
 
 func TestPathsXDGEnv(t *testing.T) {
 	p := ResolvePaths(envMap{"XDG_CONFIG_HOME": "/c", "XDG_DATA_HOME": "/d"}.get, "/home/u")
-	require(t, p.ConfigFile == "/c/burrow/config.toml" && p.DB == "/d/burrow/burrow.db", p)
+	require(t, p.ConfigFile == fp("/c/burrow/config.toml") && p.DB == fp("/d/burrow/burrow.db"), p)
 }
 
 func TestConfigCodeCheck(t *testing.T) {
