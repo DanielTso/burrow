@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -96,6 +95,7 @@ func TestDiagnosticsGoToErrWriter(t *testing.T) {
 
 // Final review I3: Ctrl-C during a slash command cancels the command, not burrow.
 func TestCtrlCCancelsCommandNotApp(t *testing.T) {
+	interrupt := selfInterrupt(t)
 	a, out, _ := newApp(t, &fakeChat{replies: []string{"hi"}}, "ai/smollm2")
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -111,7 +111,7 @@ func TestCtrlCCancelsCommandNotApp(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- Run(context.Background(), a) }()
 	time.Sleep(300 * time.Millisecond)
-	syscall.Kill(syscall.Getpid(), syscall.SIGINT)
+	interrupt()
 	select {
 	case err := <-done:
 		require(t, err == nil && strings.Contains(out.String(), "cancelled"), err, out.String())

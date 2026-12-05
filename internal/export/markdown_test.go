@@ -3,6 +3,7 @@ package export
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -97,7 +98,7 @@ func TestWriteNoOverwrite(t *testing.T) {
 	b, _ := os.ReadFile(p1)
 	require(t, string(b) == "one")
 	fi, _ := os.Stat(p1)
-	require(t, fi.Mode().Perm() == 0o600, fi.Mode())
+	require(t, runtime.GOOS == "windows" || fi.Mode().Perm() == 0o600, fi.Mode())
 }
 
 func TestWriteExplicitPath(t *testing.T) {
@@ -109,6 +110,7 @@ func TestWriteExplicitPath(t *testing.T) {
 func TestExportExpandsTilde(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // Windows
 	wd := t.TempDir()
 	t.Chdir(wd)
 	p, err := Write(filepath.Join(wd, "exports"), []byte("hi"), time.Now(), "t", "~/x.md")

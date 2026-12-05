@@ -29,3 +29,18 @@ jobs:
         run: make dist && cat dist/SHA256SUMS
       - name: doc links
         run: scripts/check-doc-links
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Git's Unix tools on PATH (sh, true, sleep for the /code check tests)
+        run: echo "C:\Program Files\Git\usr\bin" >> $env:GITHUB_PATH
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build -o burrow.exe ./cmd/burrow
+      - run: ./burrow.exe --version

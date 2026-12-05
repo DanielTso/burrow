@@ -2,7 +2,9 @@ package code
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -11,6 +13,17 @@ func require(t *testing.T, ok bool, args ...any) {
 	t.Helper()
 	if !ok {
 		t.Fatal(args...)
+	}
+}
+
+// needTools skips the test when a command it runs isn't on PATH (Windows
+// without Git's Unix tools).
+func needTools(t *testing.T, names ...string) {
+	t.Helper()
+	for _, n := range names {
+		if _, err := exec.LookPath(n); err != nil {
+			t.Skipf("%s isn't on PATH", n)
+		}
 	}
 }
 
@@ -69,7 +82,7 @@ func TestWriteAtomicKeepsMode(t *testing.T) {
 	require(t, w.WriteAtomic("run.sh", "new\n") == nil)
 	b, _ := os.ReadFile(filepath.Join(dir, "run.sh"))
 	st, _ := os.Stat(filepath.Join(dir, "run.sh"))
-	require(t, string(b) == "new\n" && st.Mode().Perm() == 0o755, string(b), st.Mode())
+	require(t, string(b) == "new\n" && (runtime.GOOS == "windows" || st.Mode().Perm() == 0o755), string(b), st.Mode())
 	left, _ := filepath.Glob(filepath.Join(dir, "*.burrow-tmp-*"))
 	require(t, len(left) == 0, left)
 	s, err := w.Read("run.sh")

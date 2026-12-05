@@ -104,6 +104,9 @@ type rig struct {
 
 func newRig(t *testing.T, files map[string]string, check []string, replies ...reply) *rig {
 	t.Helper()
+	if len(check) > 0 {
+		needTools(t, check[0])
+	}
 	dir := t.TempDir()
 	for p, c := range files {
 		writeFile(t, filepath.Join(dir, p), c, 0o644)

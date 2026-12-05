@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -34,7 +35,7 @@ func TestAppendCreatesHeaderAndPerms(t *testing.T) {
 	require(t, string(b) == "# About me\n\n- Uses Fedora and dnf\n", string(b))
 	fi, _ := os.Stat(m.Path)
 	di, _ := os.Stat(filepath.Dir(m.Path))
-	require(t, fi.Mode().Perm() == 0o600 && di.Mode().Perm() == 0o700, fi.Mode(), di.Mode())
+	require(t, runtime.GOOS == "windows" || fi.Mode().Perm() == 0o600 && di.Mode().Perm() == 0o700, fi.Mode(), di.Mode())
 }
 
 func TestAppendSkipsDuplicateCaseInsensitive(t *testing.T) {

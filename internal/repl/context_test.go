@@ -3,7 +3,6 @@ package repl
 import (
 	"context"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -102,6 +101,7 @@ func (blockChat) Stream(ctx context.Context, _ dmr.ChatRequest, _ func(dmr.Delta
 }
 
 func TestEndSessionCtrlCSkips(t *testing.T) {
+	interrupt := selfInterrupt(t)
 	a, out := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/qwen3:4b", &fakeRunner{}, nil)
 	a.Chat = blockChat{}
 	a.Sess.UserTurns = 3
@@ -109,7 +109,7 @@ func TestEndSessionCtrlCSkips(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- EndSession(context.Background(), a) }()
 	time.Sleep(200 * time.Millisecond)
-	syscall.Kill(syscall.Getpid(), syscall.SIGINT)
+	interrupt()
 	select {
 	case err := <-done:
 		require(t, err == nil && strings.Contains(out.String(), "(skipped)"), err, out.String())

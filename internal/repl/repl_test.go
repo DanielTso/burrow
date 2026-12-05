@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +29,18 @@ func require(t *testing.T, ok bool, msg ...any) {
 	if !ok {
 		t.Fatal(msg...)
 	}
+}
+
+// selfInterrupt returns a func that sends this process Ctrl-C. Windows can't
+// send that to its own process, so the test is skipped there.
+func selfInterrupt(t *testing.T) func() {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows can't send Ctrl-C to its own process")
+	}
+	p, err := os.FindProcess(os.Getpid())
+	require(t, err == nil, err)
+	return func() { require(t, p.Signal(os.Interrupt) == nil, "couldn't send Ctrl-C") }
 }
 
 type fakeChat struct {
