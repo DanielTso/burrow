@@ -35,8 +35,11 @@ Enter
 Wait+Screen@150s /\d+\.\ds · \d+ tokens/
 Sleep 3s
 
-Type "/code Total skips the first item @internal/cart/total.go"
+Type "/code Total skips the first item"
 Sleep 400ms
+Enter
+Wait+Screen /Which file should/
+Sleep 2s
 Enter
 Wait+Screen /after each \/code edit/
 Sleep 1s
