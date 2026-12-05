@@ -41,15 +41,30 @@ func TestEffortKeepsDiscoveredContext(t *testing.T) {
 	require(t, strings.Contains(p[0], `"context-size":32768`) && strings.Contains(p[0], `"reasoning-budget":512`), p[0])
 }
 
-func TestEffortAsksBeforeReloadAt8k(t *testing.T) {
+// Model Runner has no context and llama.cpp would fill the GPU with its
+// cache, so burrow sets the 8k fallback.
+func TestStartSetsContextWhenRunnerHasNone(t *testing.T) {
 	f := &fakeRunner{}
+	a, out := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/smollm2", f, nil)
+	p := f.postList()
+	require(t, len(p) == 1 && strings.Contains(p[0], `"context-size":8192`), p)
+	require(t, a.Sess.Caps.Context == 8192 && out.Len() == 0, a.Sess.Caps.Context, out.String())
+	_, _, err := Dispatch(context.Background(), a, "/new")
+	require(t, err == nil && len(f.postList()) == 1, "set once per run", err, f.postList())
+}
+
+// If the fallback couldn't be set (the model was busy), /effort still asks
+// before reloading the model at 8k.
+func TestEffortAsksBeforeReloadAt8k(t *testing.T) {
+	f := &fakeRunner{busy: true}
 	a, _ := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/qwen3:4b", f, nil)
+	require(t, len(f.postList()) == 1 && f.unloads == 0, f.postList(), f.unloads)
 	_, _, err := Dispatch(context.Background(), a, "/effort low") // fakePickers.confirm is false
-	require(t, err == nil && len(f.postList()) == 0, err, f.postList())
+	require(t, err == nil && len(f.postList()) == 1, err, f.postList())
 	a.Pickers.(*fakePickers).confirm = true
 	_, _, err = Dispatch(context.Background(), a, "/effort high")
 	p := f.postList()
-	require(t, err == nil && len(p) == 1 && strings.Contains(p[0], `"context-size":8192`), err, p)
+	require(t, err == nil && len(p) == 3 && strings.Contains(p[2], `"context-size":8192`), err, p)
 }
 
 func TestStartBusyDoesNotUnload(t *testing.T) {
@@ -74,7 +89,8 @@ func TestDiscoveryMissingIsQuiet(t *testing.T) {
 	f := &fakeRunner{getStatus: 404}
 	a, out := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/smollm2", f, nil)
 	require(t, out.Len() == 0 && a.Sess.Caps.Context == 8192, out.String(), a.Sess.Caps.Context)
-	require(t, len(f.postList()) == 0, f.postList())
+	p := f.postList()
+	require(t, len(p) == 1 && strings.Contains(p[0], `"context-size":8192`), p)
 }
 
 // blockChat never answers until its request is cancelled.

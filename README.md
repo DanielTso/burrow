@@ -112,7 +112,7 @@ check = "go build ./..."   # what /code runs after an edit
 context = 16384
 ```
 
-**Context window.** By default burrow uses whatever context size Model Runner already has for the model (`docker model configure show <model>`), or 8192 if it has none, and changes nothing. Set `context` (for all models, or per model under `[models."…"]`) only to make burrow apply a size. If another app is using the model, burrow leaves it as it is and tells you. `/effort` on a thinking model reloads it with the same context size.
+**Context window.** By default burrow uses whatever context size Model Runner already has for the model (`docker model configure show <model>`). If it has none, burrow sets 8192: without a size, llama.cpp makes its cache as big as the GPU's free memory allows, which on a shared-memory GPU can leave the desktop without enough and crash it. Set `context` (for all models, or per model under `[models."…"]`) to make burrow apply a different size. If another app is using the model, burrow leaves it as it is and tells you. `/effort` on a thinking model reloads it with the same context size.
 
 Keys are never renamed. Unknown keys get a warning, not an error. Burrow finds Model Runner automatically (`localhost:12434`, then `model-runner.docker.internal:12434`, then `172.17.0.1:12434`); override it with `--url` or `BURROW_DMR_URL`.
 

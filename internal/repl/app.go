@@ -93,13 +93,17 @@ func (a *App) capsFor(m dmr.Model) chat.Caps {
 	return chat.CapsFor(m, a.Cfg.Models, a.Cfg.Context)
 }
 
-// fallbackContext is used when neither the config nor Model Runner says.
+// fallbackContext is the window burrow sets when neither the config nor
+// Model Runner has one.
 const fallbackContext = 8192
 
 // useModel works out a model's caps for a session. The context window is
 // the user's (config) when set, else what Model Runner has stored, else 8k.
-// burrow configures Model Runner only to apply an explicit context that
-// differs, and never unloads a model another app may be using.
+// burrow configures Model Runner to apply an explicit context that differs,
+// or the 8k fallback when Model Runner has none: without a context size,
+// llama.cpp sizes its cache to fill the GPU's free memory, which can starve
+// the desktop on a shared-memory GPU. It never unloads a model another app
+// may be using.
 func (a *App) useModel(ctx context.Context, m dmr.Model, eff chat.Effort) chat.Caps {
 	caps := a.capsFor(m)
 	if a.discovered == nil {
@@ -111,11 +115,11 @@ func (a *App) useModel(ctx context.Context, m dmr.Model, eff chat.Effort) chat.C
 		a.discovered[m.ID] = found
 	}
 	if !caps.ContextExplicit {
-		caps.Context = found
-		if caps.Context <= 0 {
-			caps.Context = fallbackContext
+		if found > 0 {
+			caps.Context = found
+			return caps
 		}
-		return caps
+		caps.Context = fallbackContext
 	}
 	if found == caps.Context {
 		return caps
