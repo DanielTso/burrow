@@ -2,6 +2,8 @@
 
 A small terminal chat for models served by **Docker Model Runner** (DMR). It's one static Go binary that talks only to your local Model Runner. Every chat is saved, it remembers what you approve about you, and it exports to Markdown.
 
+![burrow demo: a quick question, /effort, then /code fixing a bug in a Go file and running go build](docs/demo/demo.gif)
+
 ```
 qwen3:4b · thinking · budget 2048 · memory on · ~/proj
 › how do I find the biggest files here?
@@ -144,6 +146,8 @@ make test         # unit tests (no Model Runner needed)
 make integration  # against the real Model Runner, needs ai/smollm2
 make vet vuln     # go vet + govulncheck
 ```
+
+The demo GIF is recorded with [VHS](https://github.com/charmbracelet/vhs) (needs `ttyd`, `ffmpeg` and `ai/qwen3:4b-instruct-2507`): `docs/demo/setup.sh && vhs docs/demo/demo.tape`.
 
 Design: `docs/superpowers/specs/2026-11-28-burrow-design.md`. Plans: `docs/superpowers/plans/`. Coming next: skills (phase 2) and auto mode (phase 3).
 
