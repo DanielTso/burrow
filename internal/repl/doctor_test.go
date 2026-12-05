@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"burrow/internal/dmr"
 	"burrow/internal/hw"
@@ -83,7 +86,7 @@ Disk           models use unknown · free space unknown
 
 func TestDoctorReportSkipsMachineChecksWhenRemote(t *testing.T) {
 	in := fullInfo()
-	in.Remote, in.Memory, in.Usage, in.DiskFree = true, nil, nil, nil
+	in.Skip, in.Memory, in.Usage, in.DiskFree = "Model Runner is on another machine", nil, nil, nil
 	got := doctorReport(plain, in)
 	const skip = "skipped: Model Runner is on another machine"
 	for _, row := range []string{
@@ -179,7 +182,7 @@ func TestDoctorSkipsMachineChecksOffThisMachine(t *testing.T) {
 	_, _, err := Dispatch(context.Background(), a, "/doctor")
 	require(t, err == nil, err)
 	s := out.String()
-	const skip = "skipped: Model Runner is on another machine"
+	const skip = "skipped: burrow runs in its Docker image"
 	require(t, strings.Contains(s, "Memory         "+skip+"\n") && strings.Contains(s, "In use now     "+skip+"\n") &&
 		strings.Contains(s, "models use 24.8 GB · free space "+skip+"\n"), s)
 }
@@ -237,4 +240,18 @@ func TestDetectHWSkipsWhenModelRunnerIsElsewhere(t *testing.T) {
 	a.Getenv = func(k string) string { return map[string]string{"BURROW_DOCKER": "1"}[k] }
 	a.DetectHW()
 	require(t, a.HW == nil, "inside burrow's container the host's memory isn't visible")
+}
+
+func TestDoctorTreatsSilenceAsDown(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done() // accepts the connection, never answers
+	}))
+	defer srv.Close()
+	a, out := newAppWith(t, &fakeChat{replies: []string{"hi"}}, "ai/smollm2", runnerWithStatus(nil), nil)
+	a.DMR = dmr.New(srv.URL)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	err := Doctor(ctx, a)
+	require(t, errors.Is(err, dmr.ErrNoRunner), err)
+	require(t, strings.Contains(out.String(), "Model Runner   not reachable at "+srv.URL), out.String())
 }

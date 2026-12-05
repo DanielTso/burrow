@@ -10,17 +10,23 @@ import (
 	"burrow/internal/hw"
 )
 
-// onThisMachine reports whether Model Runner runs here, so this machine's
-// memory is the memory its models get. Inside burrow's own container it never
-// does: the host's memory isn't visible.
-func (a *App) onThisMachine() bool {
-	return a.Getenv("BURROW_DOCKER") != "1" && hw.Local(a.DMR.BaseURL)
+// offMachine says why this machine's memory isn't the memory Model Runner's
+// models get, or "" when it is. Inside burrow's own container the host's
+// memory isn't visible.
+func (a *App) offMachine() string {
+	switch {
+	case a.Getenv("BURROW_DOCKER") == "1":
+		return "burrow runs in its Docker image"
+	case !hw.Local(a.DMR.BaseURL):
+		return "Model Runner is on another machine"
+	}
+	return ""
 }
 
 // DetectHW sets HW when Model Runner runs on this machine and its memory can
 // be read. Otherwise HW stays nil and every fit check is skipped.
 func (a *App) DetectHW() {
-	if !a.onThisMachine() {
+	if a.offMachine() != "" {
 		return
 	}
 	if m, err := hw.Detect(); err == nil {

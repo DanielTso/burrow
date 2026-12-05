@@ -22,9 +22,10 @@ type doctorInfo struct {
 	Version string // "" when unknown
 	Backend string // llama.cpp's status text, "" when unknown
 
-	// Remote: Model Runner is on another machine, so this machine's memory,
-	// usage and free disk say nothing about it and are skipped.
-	Remote    bool
+	// Skip says why this machine's memory, usage and free disk say nothing
+	// about Model Runner's (it is elsewhere, or burrow is in a container);
+	// "" when they are read.
+	Skip      string
 	Memory    *hw.Memory
 	MemoryWhy string // why Memory is nil, when it is
 	Usage     *hw.Usage
@@ -37,7 +38,6 @@ type doctorInfo struct {
 }
 
 const (
-	skipped = "skipped: Model Runner is on another machine"
 	unknown = "unknown"
 
 	// Model Runner reports nothing about the GPU it uses, so an NVIDIA card is
@@ -55,9 +55,9 @@ func doctorReport(t ui.Term, in doctorInfo) string {
 	row("Model Runner", runnerRow(in))
 
 	switch {
-	case in.Remote:
-		row("Memory", skipped)
-		row("In use now", skipped)
+	case in.Skip != "":
+		row("Memory", "skipped: "+in.Skip)
+		row("In use now", "skipped: "+in.Skip)
 	default:
 		if in.Memory == nil {
 			row("Memory", unknownBecause(in.MemoryWhy))
@@ -78,7 +78,7 @@ func doctorReport(t ui.Term, in doctorInfo) string {
 
 	row("Disk", diskRow(in))
 
-	if !in.Remote && in.Memory != nil && in.Memory.Vendor == hw.NVIDIA {
+	if in.Skip == "" && in.Memory != nil && in.Memory.Vendor == hw.NVIDIA {
 		fmt.Fprintln(&b, t.Dim(nvidiaHint))
 	}
 	return b.String()
@@ -128,8 +128,8 @@ func diskRow(in doctorInfo) string {
 		use = "models use " + hw.GB(*in.ModelsDisk)
 	}
 	switch {
-	case in.Remote:
-		free = "free space " + skipped
+	case in.Skip != "":
+		free = "free space skipped: " + in.Skip
 	case in.DiskFree != nil:
 		free = hw.GB(*in.DiskFree) + " free"
 	}
@@ -157,23 +157,26 @@ func modelStoreFree() (int64, bool) {
 func (a *App) gatherDoctor(ctx context.Context) doctorInfo {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	in := doctorInfo{URL: a.DMR.BaseURL, Remote: !a.onThisMachine(), Memory: a.HW}
+	in := doctorInfo{URL: a.DMR.BaseURL, Skip: a.offMachine(), Memory: a.HW}
 
 	v, err := a.DMR.Version(ctx)
-	in.Version, in.Down = v, errors.Is(err, dmr.ErrNoRunner)
-	if b, err := a.DMR.Backends(ctx); err == nil {
-		in.Backend = b["llama.cpp"]
-	}
-	if running, err := a.DMR.Loaded(ctx); err == nil {
-		in.LoadedOK = true
-		for _, r := range running {
-			in.Loaded = append(in.Loaded, r.Model)
+	// Refused, or no answer before the deadline: either way nobody is there.
+	in.Version, in.Down = v, errors.Is(err, dmr.ErrNoRunner) || errors.Is(err, context.DeadlineExceeded)
+	if !in.Down {
+		if b, err := a.DMR.Backends(ctx); err == nil {
+			in.Backend = b["llama.cpp"]
+		}
+		if running, err := a.DMR.Loaded(ctx); err == nil {
+			in.LoadedOK = true
+			for _, r := range running {
+				in.Loaded = append(in.Loaded, r.Model)
+			}
+		}
+		if n, err := a.DMR.DiskUsage(ctx); err == nil {
+			in.ModelsDisk = &n
 		}
 	}
-	if n, err := a.DMR.DiskUsage(ctx); err == nil {
-		in.ModelsDisk = &n
-	}
-	if !in.Remote {
+	if in.Skip == "" {
 		if a.HW == nil { // say why, now that someone asks
 			if _, err := hw.Detect(); err != nil {
 				in.MemoryWhy = err.Error()
