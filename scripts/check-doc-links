@@ -1,0 +1,9 @@
+#!/bin/sh
+# Fails when a relative link in README.md or docs/wiki/ points at a file that doesn't exist.
+fail=0
+for f in README.md docs/wiki/*.md; do
+	for l in $(grep -oE '\]\([^)#]+' "$f" | sed 's/^](//' | grep -vE '^(https?|mailto):'); do
+		[ -e "$(dirname "$f")/$l" ] || { echo "$f: broken link $l"; fail=1; }
+	done
+done
+exit $fail

@@ -27,3 +27,5 @@ jobs:
       - run: go test ./...
       - name: release binaries build
         run: make dist && cat dist/SHA256SUMS
+      - name: doc links
+        run: scripts/check-doc-links

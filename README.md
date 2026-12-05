@@ -2,6 +2,8 @@
 
 A small terminal chat for models served by **Docker Model Runner** (DMR). It's one static Go binary that talks only to your local Model Runner. Every chat is saved, it remembers what you approve about you, and it exports to Markdown.
 
+New here? The [guide](docs/wiki/README.md) covers setup on each platform, which models fit your machine, and troubleshooting.
+
 ![burrow demo: a quick question, /effort, then /code suggesting the file, fixing a bug in it and running go build](docs/demo/demo.gif)
 
 ```
