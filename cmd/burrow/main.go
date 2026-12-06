@@ -195,7 +195,7 @@ func oneShotRun(ctx context.Context, a *repl.App, prompt string, stdin io.Reader
 	}
 	// The system prompt and memory are sent too, and the reply needs room.
 	room := ctxWin - 256
-	if n := chat.EstimateTokens(chat.BuildSystem(chat.BaseSystem, a.Sess.MemoryText, a.Sess.System) + text); n > room {
+	if n := chat.EstimateTokens(a.Sess.SystemPrompt() + text); n > room {
 		fmt.Fprintf(stderr, "burrow: input is ~%d tokens or more; %s context is %d, about %d of it for input (set [models.%q] context or split the input)\n",
 			n, a.Sess.Model, ctxWin, room, a.Sess.Model)
 		return 2
@@ -218,7 +218,11 @@ func oneShotRun(ctx context.Context, a *repl.App, prompt string, stdin io.Reader
 		fmt.Fprintf(stderr, "burrow: %s\n", reply.Warning)
 	}
 	if reply.CutOff {
-		fmt.Fprintln(stderr, "burrow: ✂ reply hit the length limit")
+		msg := "burrow: ✂ reply hit the length limit"
+		if a.Sess.Effort != chat.High && chat.ReplyLimit(a.Sess.Effort, a.Sess.Caps) > 0 {
+			msg += " · -e high for longer answers"
+		}
+		fmt.Fprintln(stderr, msg)
 	}
 	if reply.Interrupted {
 		return 130

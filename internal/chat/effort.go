@@ -57,6 +57,18 @@ func ApplyEffort(req *dmr.ChatRequest, e Effort, c Caps) {
 	req.Temperature = &t
 }
 
+// ReplyLimit is the most tokens one reply may use at e: 0 for thinking
+// models, which effort doesn't cap (the context window still does).
+func ReplyLimit(e Effort, c Caps) int {
+	if c.Thinking {
+		return 0
+	}
+	if s := nonThinking[e]; s.maxTokens > 0 {
+		return s.maxTokens
+	}
+	return nonThinking[Med].maxTokens
+}
+
 // BudgetFor is the llama.cpp reasoning budget for a thinking model.
 func BudgetFor(e Effort) (int, bool) {
 	switch e {

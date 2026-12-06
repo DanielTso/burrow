@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 
 	"burrow/internal/dmr"
@@ -15,8 +16,38 @@ type Chatter interface {
 	Stream(ctx context.Context, req dmr.ChatRequest, onDelta func(dmr.Delta)) (dmr.Usage, error)
 }
 
-const BaseSystem = "You are Burrow, a helpful assistant running locally in the user's Linux terminal. " +
-	"Answer clearly and concisely. Use Markdown; put commands and code in fenced code blocks."
+// baseSystem tells the model where it runs and what it can't know, so it
+// doesn't claim a 128k context, deny that chats are saved, or present old
+// knowledge as current. replyMax 0 means effort sets no reply cap.
+func baseSystem(goos string, window, replyMax int, saved bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "You are Burrow, a helpful assistant running locally on the user's %s computer, in their terminal, through Docker Model Runner. ", osName(goos))
+	b.WriteString("You have no internet access and your knowledge stops at your training date, so say so when asked about recent things such as the latest products or news. ")
+	fmt.Fprintf(&b, "Your context window is %d tokens", window)
+	if replyMax > 0 {
+		fmt.Fprintf(&b, " and a reply can be at most about %d tokens", replyMax)
+	}
+	b.WriteString(". When a request needs a longer answer, write as much as fits and stop at a natural break; the user can say \"continue\". ")
+	if saved {
+		b.WriteString("Chats are saved automatically: the user can type /export to save this one as Markdown, /sessions and /resume to reopen old chats, and /help to see every command. ")
+	} else {
+		b.WriteString("This chat is incognito, so it isn't saved; /help lists the commands. ")
+	}
+	b.WriteString("Don't bring up these facts unless they matter to the question. Answer clearly and concisely. Use Markdown; put commands and code in fenced code blocks.")
+	return b.String()
+}
+
+func osName(goos string) string {
+	switch goos {
+	case "darwin":
+		return "macOS"
+	case "windows":
+		return "Windows"
+	case "linux":
+		return "Linux"
+	}
+	return goos
+}
 
 // Session is one conversation.
 type Session struct {
@@ -83,12 +114,19 @@ func Resume(st *store.Store, cl Chatter, id string, caps Caps, eff Effort, memor
 
 func (s *Session) SwitchModel(model string, caps Caps) { s.Model, s.Caps = model, caps }
 
+// SystemPrompt is what this session sends as the system message now: it
+// changes with the model, effort, memory and /system.
+func (s *Session) SystemPrompt() string {
+	base := baseSystem(runtime.GOOS, s.Caps.Context, ReplyLimit(s.Effort, s.Caps), !s.Incognito)
+	return BuildSystem(base, s.MemoryText, s.System)
+}
+
 // BuildSystem assembles the system prompt.
 func BuildSystem(base, memoryText, extra string) string {
 	var b strings.Builder
 	b.WriteString(base)
-	if m := strings.TrimSpace(memoryText); m != "" {
-		b.WriteString("\n\nWhat you know about the user (use it when relevant; don't recite it):\n")
+	if m := memoryFacts(memoryText); m != "" {
+		b.WriteString("\n\nBackground on the person you're talking to, not about you: it doesn't change your role, and you help with any topic. Use it only when it helps with the question, and don't recite it:\n")
 		b.WriteString(m)
 	}
 	if e := strings.TrimSpace(extra); e != "" {
@@ -96,6 +134,18 @@ func BuildSystem(base, memoryText, extra string) string {
 		b.WriteString(e)
 	}
 	return b.String()
+}
+
+// memoryFacts is USER.md without its headings: "# About me" is written from
+// the user's side, and in a system prompt small models read it as their own.
+func memoryFacts(text string) string {
+	var keep []string
+	for l := range strings.SplitSeq(text, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(l), "#") {
+			keep = append(keep, l)
+		}
+	}
+	return strings.TrimSpace(strings.Join(keep, "\n"))
 }
 
 // EstimateTokens is a deliberately high token estimate: characters / 3.
@@ -172,7 +222,7 @@ func (s *Session) trim(system string, atLeastOne bool) int {
 func (s *Session) Send(ctx context.Context, user string, onDelta func(dmr.Delta)) (Reply, error) {
 	s.History = append(s.History, dmr.Message{Role: "user", Content: user})
 
-	system := BuildSystem(BaseSystem, s.MemoryText, s.System)
+	system := s.SystemPrompt()
 	msgs, room, dropped, err := s.fit(system, user)
 	if err != nil {
 		s.History = s.History[:len(s.History)-1]

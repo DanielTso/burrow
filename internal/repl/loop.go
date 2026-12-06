@@ -182,7 +182,7 @@ func (a *App) turn(ctx context.Context, text string) {
 		a.warnln(reply.Warning)
 	}
 	if reply.CutOff {
-		a.dimln("✂ reply hit the length limit")
+		a.dimln("✂ reply hit the length limit · " + cutOffHint(a.Sess.Effort, a.Sess.Caps))
 	}
 	if reply.Trimmed > 0 {
 		a.dimln(fmt.Sprintf("↺ trimmed %d old messages to fit %s's %dk context", reply.Trimmed, shortName(a.Sess.Model), a.Sess.Caps.Context/1024))
@@ -238,6 +238,15 @@ func (s *turnState) answering() (was string, thought time.Duration, tokens int) 
 }
 
 func shortName(m string) string { return chat.ShortName(m) }
+
+// cutOffHint says how to get the rest of a reply that hit the length limit.
+// Only a model whose effort caps replies gets longer ones from /effort high.
+func cutOffHint(e chat.Effort, c chat.Caps) string {
+	if e != chat.High && chat.ReplyLimit(e, c) > 0 {
+		return "/effort high for longer answers, or say “continue”"
+	}
+	return "say “continue” for the rest"
+}
 
 // completer tab-completes command names, model ids and session ids.
 type completer struct{ a *App }

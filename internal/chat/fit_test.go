@@ -62,7 +62,7 @@ func TestFitTrimsInOneBigStep(t *testing.T) {
 		{content: "ok", usage: dmr.Usage{PromptTokens: 3000, CompletionTokens: 100}},
 	}}
 	s, _ := NewSession(nil, fc, "m", Caps{Context: 8192}, Med, "", true)
-	s.History = msgs(20, 900)
+	s.History = msgs(20, 850) // with the system prompt, just under 75% of the window
 	r1 := send(t, s, "one")
 	require(t, r1.Trimmed == 0 && len(fc.got[0].Messages) == 22, r1.Trimmed, len(fc.got[0].Messages))
 	r2 := send(t, s, "two")

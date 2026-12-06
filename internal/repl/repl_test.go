@@ -376,3 +376,10 @@ func TestCompleter(t *testing.T) {
 	got, n = c.Do([]rune("/model q"), 8)
 	require(t, n == 1 && len(got) == 1 && string(got[0]) == "wen3:4b", got, n) // short names complete too
 }
+
+// A cut-off reply says how to get the rest: /effort high only where effort caps replies.
+func TestCutOffHint(t *testing.T) {
+	require(t, strings.Contains(cutOffHint(chat.Med, chat.Caps{}), "/effort high"), cutOffHint(chat.Med, chat.Caps{}))
+	require(t, !strings.Contains(cutOffHint(chat.High, chat.Caps{}), "/effort"), "already high")
+	require(t, !strings.Contains(cutOffHint(chat.Low, chat.Caps{Thinking: true}), "/effort"), "effort doesn't cap thinking models")
+}
