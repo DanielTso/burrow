@@ -30,7 +30,7 @@ func (s *Store) Search(words []string, limit int) ([]Hit, error) {
 		snippet(messages_fts, 0, ?, ?, '…', 12)
 		FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid JOIN sessions s ON s.id = m.session_id
 		WHERE messages_fts MATCH ? AND m.role IN ('user', 'assistant')
-		ORDER BY bm25(messages_fts), s.updated_at DESC LIMIT 200`, HitStart, HitEnd, strings.Join(q, " "))
+		ORDER BY bm25(messages_fts), s.updated_at DESC`, HitStart, HitEnd, strings.Join(q, " "))
 	if err != nil {
 		return nil, err
 	}

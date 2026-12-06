@@ -67,7 +67,7 @@ Short names work everywhere: `-m qwen3` finds `docker.io/ai/qwen3:4b-instruct-25
 | `/code <what to fix> [@file]`, `/undo` | fix something small in a file you name or pick (see below) |
 | `/help`, `/exit` | |
 
-Type `/` and Enter for a list of every command: type to filter it, and pick one. While you type a command, the rest of its name and what it does show dim after the cursor; Right arrow or Tab takes it. Commands accept unique prefixes (`/exp` = `/export`), and where a prefix fits an old and a new command, the old one wins (`/se` = `/sessions`). Tab completes commands, model names and session ids. Ctrl-C stops a reply without quitting; Ctrl-D quits. Type `"""` on its own line to start and end multi-line input.
+Type `/` and Enter for a list of every command: type to filter it, and pick one. While you type a command, the rest of its name and what it does show dim after the cursor; Right arrow takes it. Commands accept unique prefixes (`/exp` = `/export`), and where a prefix fits an old and a new command, the old one wins (`/se` = `/sessions`). Tab completes commands, model names and session ids. Ctrl-C stops a reply without quitting; Ctrl-D quits. Type `"""` on its own line to start and end multi-line input.
 
 ## Fixing code
 

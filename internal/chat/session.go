@@ -150,12 +150,14 @@ func memoryFacts(text string) string {
 }
 
 // ContextUse is how many tokens of the window the chat fills: the server's
-// count for the last reply, or an estimate (estimated true) before there is one.
+// count for the last reply while it still holds (same window and system
+// prompt, as in fit), else an estimate (estimated true).
 func (s *Session) ContextUse() (used int, estimated bool) {
-	if s.lastTotal > 0 {
+	system := s.SystemPrompt()
+	if s.lastTotal > 0 && system == s.lastSystem && s.Caps.Context == s.lastWindow {
 		return s.lastTotal, false
 	}
-	return s.estimate(s.SystemPrompt()), true
+	return s.estimate(system), true
 }
 
 // EstimateTokens is a deliberately high token estimate: characters / 3.

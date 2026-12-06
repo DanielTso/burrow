@@ -80,3 +80,16 @@ func TestSearchSkipsOtherRoles(t *testing.T) {
 	hits, err := st.Search([]string{"vulkan"}, 10)
 	require(t, err == nil && len(hits) == 0, err, hits)
 }
+
+// A long chat full of matches doesn't crowd every other chat out (Final review I1).
+func TestSearchLongChatDoesNotHideOthers(t *testing.T) {
+	st, _ := open(t)
+	long, _ := st.NewSession("m")
+	for range 250 {
+		st.AddMessage(long, StoredMessage{Role: "user", Content: "vulkan again"})
+	}
+	other, _ := st.NewSession("m")
+	st.AddMessage(other, StoredMessage{Role: "user", Content: "a much longer message that mentions vulkan once among many other words here"})
+	hits, err := st.Search([]string{"vulkan"}, 10)
+	require(t, err == nil && len(hits) == 2, err, len(hits))
+}

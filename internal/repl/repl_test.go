@@ -620,3 +620,15 @@ func TestStatusShowsContextUse(t *testing.T) {
 	win := a.Sess.Caps.Context
 	require(t, win > 0 && strings.Contains(a.status(), "≈") && strings.Contains(a.status(), " / "+fmt.Sprint(win/1024)+"k"+" used"), a.status())
 }
+
+// The current model is always a choice: the form would otherwise select the
+// first listed model and switch to it on submit (Final review M3).
+func TestSettingsOffersAModelThatLeftTheList(t *testing.T) {
+	a, _, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	a.Term.Rich = true
+	a.Models = slices.DeleteFunc(slices.Clone(a.Models), func(m dmr.Model) bool { return m.ID == "ai/smollm2" })
+	p := a.Pickers.(*fakePickers)
+	p.settings = func(s ui.Settings) ui.Settings { return s }
+	Dispatch(context.Background(), a, "/settings")
+	require(t, slices.ContainsFunc(p.choices.Models, func(m dmr.Model) bool { return m.ID == "ai/smollm2" }), p.choices.Models)
+}

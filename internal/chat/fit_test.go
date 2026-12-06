@@ -202,3 +202,18 @@ func TestContextUse(t *testing.T) {
 	used, est = s.ContextUse()
 	require(t, !est && used == 120, used, est)
 }
+
+// The server's count stops counting once the window or the system prompt
+// changes, as fit already treats it (Final review M5).
+func TestContextUseFallsBackWhenStale(t *testing.T) {
+	fc := &scriptChat{steps: []step{{content: "ok", usage: dmr.Usage{PromptTokens: 100, CompletionTokens: 20}}}}
+	s, _ := NewSession(nil, fc, "m", Caps{Context: 8192}, Med, "", true)
+	send(t, s, "hi")
+	s.SwitchModel("small", Caps{Context: 4096})
+	_, est := s.ContextUse()
+	require(t, est, "a new window: estimate")
+	s.SwitchModel("m", Caps{Context: 8192})
+	s.System = "be brief"
+	_, est = s.ContextUse()
+	require(t, est, "a new system prompt: estimate")
+}

@@ -35,8 +35,11 @@ func TestGhostText(t *testing.T) {
 // when Enter takes readline's append-only path.
 func TestGhostPainter(t *testing.T) {
 	a, _, _ := newApp(t, &fakeChat{}, "ai/smollm2")
+	a.Term.Rich = true
 	got := string(a.ghostPainter([]rune("/sea"), 4))
-	want := "\x1b[0K/sea\x1b[2mrch  find words in past chats\x1b[0m\x1b[29D"
+	// The hint uses burrow's dim colour, not SGR 2 (faint), which some
+	// consoles ignore (Final review M1).
+	want := "\x1b[0K/sea" + a.Term.Dim("rch  find words in past chats") + "\x1b[29D"
 	require(t, got == want, fmt.Sprintf("%q", got))
 	require(t, string(a.ghostPainter([]rune("\n"), 1)) == "\x1b[0K\n", "Enter clears the hint")
 }

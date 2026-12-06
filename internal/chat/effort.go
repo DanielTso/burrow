@@ -40,6 +40,9 @@ func ParseTemp(s string) (*float64, error) {
 	if err != nil || !(v >= 0 && v <= 2) {
 		return nil, fmt.Errorf("temperature must be between 0 and 2, or auto (got %q)", s)
 	}
+	if v == 0 {
+		v = 0 // not -0
+	}
 	return &v, nil
 }
 
@@ -102,7 +105,7 @@ func BudgetFor(e Effort) (int, bool) {
 func Describe(e Effort, c Caps, temp *float64) string {
 	set := ""
 	if temp != nil {
-		set = fmt.Sprintf(" · temp %.1f (set)", *temp)
+		set = " · temp " + strconv.FormatFloat(*temp, 'f', -1, 64) + " (set)"
 	}
 	if c.Thinking {
 		b, ok := BudgetFor(e)

@@ -244,3 +244,14 @@ func TestDescribeWithTemp(t *testing.T) {
 	require(t, Describe(Med, Caps{}, &two) == "≈1536 tokens · temp 0.2 (set)", Describe(Med, Caps{}, &two))
 	require(t, Describe(Med, Caps{Thinking: true}, &two) == "thinking · budget 2048 · temp 0.2 (set)", Describe(Med, Caps{Thinking: true}, &two))
 }
+
+// The status line shows the temperature that's sent, not a rounding of it
+// (Final review M6).
+func TestDescribeShowsTheExactTemp(t *testing.T) {
+	v, _ := ParseTemp("0.25")
+	require(t, strings.HasSuffix(Describe(Med, Caps{}, v), "temp 0.25 (set)"), Describe(Med, Caps{}, v))
+	v, _ = ParseTemp("-0")
+	require(t, strings.HasSuffix(Describe(Med, Caps{}, v), "temp 0 (set)"), Describe(Med, Caps{}, v))
+	v, _ = ParseTemp("1.0")
+	require(t, strings.HasSuffix(Describe(Med, Caps{}, v), "temp 1 (set)"), Describe(Med, Caps{}, v))
+}

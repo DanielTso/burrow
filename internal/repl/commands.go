@@ -349,7 +349,11 @@ func cmdSettings(ctx context.Context, a *App, _ string) error {
 	if !slices.Contains(temps, cur.Temp) {
 		temps = append(slices.Clone(temps), cur.Temp)
 	}
-	next, err := a.Pickers.EditSettings(cur, ui.SettingsChoices{Models: a.Models, Notes: a.fitNotes(), EffortLabels: a.effortLabels(), Temps: temps})
+	models := a.Models
+	if !slices.ContainsFunc(models, func(m dmr.Model) bool { return m.ID == cur.Model }) {
+		models = append([]dmr.Model{{ID: cur.Model}}, models...)
+	}
+	next, err := a.Pickers.EditSettings(cur, ui.SettingsChoices{Models: models, Notes: a.fitNotes(), EffortLabels: a.effortLabels(), Temps: temps})
 	if err != nil {
 		return nil // Esc
 	}

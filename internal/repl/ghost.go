@@ -54,7 +54,7 @@ func (a *App) ghostPainter(line []rune, pos int) []rune {
 	if g == "" {
 		return out
 	}
-	return append(out, []rune(fmt.Sprintf("\x1b[2m%s\x1b[0m\x1b[%dD", g, utf8.RuneCountInString(g)))...)
+	return append(out, []rune(a.Term.Dim(g)+fmt.Sprintf("\x1b[%dD", utf8.RuneCountInString(g)))...)
 }
 
 // ghostListener redraws the whole line while a hint is shown or was just
