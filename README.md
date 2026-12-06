@@ -51,10 +51,14 @@ Short names work everywhere: `-m qwen3` finds `docker.io/ai/qwen3:4b-instruct-25
 | `/doctor` | check this machine and Model Runner before running models (see below) |
 | `/pull <ref>` | download or update a model, with progress |
 | `/rm <ref>` | delete a local model (asks first) |
-| `/effort off\|low\|med\|high` | how hard the model works (see below) |
+| `/effort off\|low\|med\|high` | how hard the model works (see below); alone, a picker that says what each level does |
+| `/temp 0-2\|auto` | set the temperature for the run, overriding the one effort picks (`auto` hands it back) |
+| `/settings` | model, effort, temperature, memory and thinking in one panel |
 | `/new`, `/sessions`, `/resume [id]` | new chat, list past chats, continue one |
+| `/search <words>` | find past chats that mention all the words, and open one |
 | `/export [last\|<id>] [path]` | save a chat (or just the last answer) as Markdown |
 | `/remember <text>`, `/forget`, `/memory` | manage what burrow knows about you |
+| `/memory on\|off` | use memory, or don't, for the rest of the run |
 | `/reflect` | suggest things to remember from this chat now |
 | `/system [text\|clear]` | extra instructions for this chat |
 | `/think [always\|auto]` | show the last reasoning, or stream it live |
@@ -63,7 +67,7 @@ Short names work everywhere: `-m qwen3` finds `docker.io/ai/qwen3:4b-instruct-25
 | `/code <what to fix> [@file]`, `/undo` | fix something small in a file you name or pick (see below) |
 | `/help`, `/exit` | |
 
-Commands accept unique prefixes (`/exp` = `/export`). Tab completes commands, model names and session ids. Ctrl-C stops a reply without quitting; Ctrl-D quits. Type `"""` on its own line to start and end multi-line input.
+Type `/` and Enter for a list of every command: type to filter it, and pick one. While you type a command, the rest of its name and what it does show dim after the cursor; Right arrow or Tab takes it. Commands accept unique prefixes (`/exp` = `/export`), and where a prefix fits an old and a new command, the old one wins (`/se` = `/sessions`). Tab completes commands, model names and session ids. Ctrl-C stops a reply without quitting; Ctrl-D quits. Type `"""` on its own line to start and end multi-line input.
 
 ## Fixing code
 
@@ -119,11 +123,11 @@ Local models have no single effort knob, so its meaning depends on the model:
 - **Thinking models (Qwen3):** `off` turns thinking off; `low` / `med` / `high` think with a budget of 512 / 2048 / unlimited tokens. Changing the budget makes Model Runner reload the model.
 - **Other models:** effort sets answer length and creativity: `low` ≈512 tokens at temperature 0.3, `med` ≈1536 at 0.6, `high` ≈4096 at 0.8.
 
-The status line always shows what the current effort means.
+The status line always shows what the current effort means, and how full the chat's context is (`2.1k / 8k used`; it turns red past 75%, where burrow starts dropping the oldest turns). `/temp` overrides effort's temperature, on thinking models too, until you set it back with `/temp auto`.
 
 ## Memory
 
-`USER.md` is a short Markdown list of facts about you, sent to the model at the start of every chat. You add facts with `/remember`, or edit the file with `/memory`. When a chat ends, burrow can suggest up to 3 new facts and asks you yes / no / edit for each one. Nothing is saved without your OK. Suggestions only come from models of 3B parameters or more, because tiny models suggest junk. Set `memory.reflect_model` to always use a particular model.
+`USER.md` is a short Markdown list of facts about you, sent to the model at the start of every chat. You add facts with `/remember`, or edit the file with `/memory`. `/memory off` stops using it for the rest of the run (no facts sent, none suggested), and `/memory on` brings it back. When a chat ends, burrow can suggest up to 3 new facts and asks you yes / no / edit for each one. Nothing is saved without your OK. Suggestions only come from models of 3B parameters or more, because tiny models suggest junk. Set `memory.reflect_model` to always use a particular model.
 
 ## Files
 

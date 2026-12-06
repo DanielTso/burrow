@@ -34,8 +34,23 @@ Enter
 Wait /›/
 Sleep 1s
 
-Type "/effort low"
+Type "/sett"
+Sleep 2s
+Ctrl+U
+Sleep 300ms
+
+Type "/"
 Sleep 400ms
+Enter
+Wait+Screen /enter submit/
+Sleep 2s
+Type "/eff"
+Sleep 1s
+Enter
+Wait+Screen /Effort for/
+Sleep 2500ms
+Up
+Sleep 500ms
 Enter
 Sleep 1500ms
 
