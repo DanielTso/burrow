@@ -63,13 +63,17 @@ func (a *App) newReader() (lineReader, error) {
 		sc.Buffer(make([]byte, 64<<10), 4<<20)
 		return scanReader{sc}, nil
 	}
-	rl, err := readline.NewFromConfig(&readline.Config{
+	cfg := &readline.Config{
 		HistoryFile:       a.Paths.HistoryFile,
 		HistoryLimit:      2000,
 		HistorySearchFold: true,
 		AutoComplete:      completer{a: a},
 		Undo:              true,
-	})
+	}
+	if a.Term.Rich {
+		cfg.Painter, cfg.Listener = a.ghostPainter, ghostListener()
+	}
+	rl, err := readline.NewFromConfig(cfg)
 	if err != nil {
 		return nil, err
 	}

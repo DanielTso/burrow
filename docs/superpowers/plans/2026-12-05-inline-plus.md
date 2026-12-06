@@ -213,6 +213,8 @@ The next `ReadLine` uses `ReadLineDefault(prompt, a.prefill)` and then clears `a
   - Ctrl-C at the prompt.
 
   Record GO or NO-GO, with what you saw, in the plan file under this task.
+
+  **Spike result (2026-12-05): GO.** Checked in tmux at 100 and 30 columns. `/se` shows `ssions  list past chats`, `/sea` shows `/search`, `/s` lists four candidates, and Backspace updates the hint. The cursor sits right after the typed text (column 5 for `› /se`). Right arrow accepts. After Enter and after Ctrl-C, no hint is left on screen or in scrollback. Tab completion and history (Up) still work, and history entries show their hint. What made it work: every paint starts with `ESC[0K`, so readline's append-only fast path (`runebuf.go:474`) clears the old hint, Enter included; and the `Listener` forces a full redraw only while a hint is shown or was just shown, so plain chat typing never redraws. Not checked: Windows terminals and a non-tmux terminal emulator.
 - [ ] **Step 2: Write the failing unit test** (needed whatever the spike decides, since a later `--tui` can reuse it):
 
 ```go
