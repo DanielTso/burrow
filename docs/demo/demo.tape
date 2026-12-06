@@ -103,5 +103,12 @@ Down
 Sleep 1500ms
 Escape
 Sleep 1s
+Type "/view NOTES.md"
+Sleep 400ms
+Enter
+Wait+Screen /Shop notes/
+Sleep 4s
+Escape
+Sleep 1s
 Ctrl+D
 Sleep 2s

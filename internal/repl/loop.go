@@ -198,7 +198,16 @@ func (a *App) turn(ctx context.Context, text string) {
 	start := time.Now()
 	st := &turnState{phase: "waiting"}
 	model := shortName(a.Sess.Model)
+	a.PrepareTurn()
 	stopSpin := ui.Spinner(a.Term, func() string { return st.label(model) })
+	// A tool step stops the spinner and ends the block being drawn, so the
+	// step line can't be erased by the spinner or by a redraw.
+	a.beforeStep = func() {
+		stopSpin()
+		render.Close()
+		render = ui.NewStreamRenderer(a.Term, ui.GlamourRenderer(a.Term.Style, a.Term.Width))
+	}
+	defer func() { a.beforeStep = nil }()
 
 	reply, err := a.Sess.Send(reqCtx, text, func(d dmr.Delta) {
 		if d.Reasoning != "" {
@@ -256,6 +265,10 @@ func (a *App) ReplyNotes(reply chat.Reply, err error) {
 	if reply.Trimmed > 0 {
 		a.dimln(fmt.Sprintf("↺ trimmed %d old messages to fit %s's %dk context", reply.Trimmed, shortName(a.Sess.Model), a.Sess.Caps.Context/1024))
 	}
+	if reply.ToolsExhausted {
+		a.dimln("the model kept asking for more searches and gave no answer — ask it to answer from what it found")
+	}
+	a.printSources()
 }
 
 // turnState is shared by the reply callback and the spinner goroutine.
@@ -342,6 +355,8 @@ func (c completer) Do(line []rune, pos int) ([][]rune, int) {
 			cands = tempPresets
 		case "memory":
 			cands = []string{"on", "off"}
+		case "view":
+			cands = c.a.CompleteFile(arg)
 		case "code":
 			if i := strings.LastIndex(arg, " "); i >= 0 {
 				word = arg[i+1:]

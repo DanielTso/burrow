@@ -50,6 +50,7 @@ type (
 		diff string
 		done chan diffAnswer
 	}
+	docMsg  struct{ title, markdown string } // /view: show this document in a pane
 	execMsg struct {
 		cmd  *exec.Cmd
 		done chan error
@@ -142,6 +143,7 @@ func (w *worker) do(ctx context.Context, j job) (quit bool, err error) {
 // turn sends one message; the UI streams the reply and its stats.
 func (w *worker) turn(ctx context.Context, text string) {
 	a := w.a
+	a.PrepareTurn()
 	used, _ := a.Sess.ContextUse()
 	w.send(turnStartMsg{used: used + chat.EstimateTokens(text)})
 	start := time.Now()
@@ -225,6 +227,13 @@ func (p pickers) Confirm(prompt string) (bool, error) {
 func (p pickers) EditLine(t, s string) (string, error) {
 	f, v := ui.EditLineForm(t, s)
 	return ask(p, f, v)
+}
+
+// ViewDocument shows /view's document in a pane (see repl.DocViewer). It
+// doesn't wait: the pane stays open while the chat goes on.
+func (p pickers) ViewDocument(title, markdown string) error {
+	p.send(docMsg{title, markdown})
+	return nil
 }
 
 // ConfirmDiff shows a /code diff in its own pane (see repl.DiffConfirmer).

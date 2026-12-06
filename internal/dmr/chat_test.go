@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -119,4 +120,58 @@ func TestResolveNoneReachable(t *testing.T) {
 	_, err := Resolve(context.Background(), "", []string{closedURL(t)})
 	require(t, errors.Is(err, ErrNoRunner), err)
 	require(t, strings.Contains(err.Error(), "docker model status"), err)
+}
+
+// Tool calls stream in pieces (as Model Runner's llama.cpp sent them on
+// 2026-12-06): the id and name first, the arguments a few characters at a time.
+func TestStreamAssemblesToolCalls(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		sse(w,
+			`{"choices":[{"delta":{"role":"assistant","content":null}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"web_search","arguments":"{"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"query\":\"go"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":" release\"}"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"c2","type":"function","function":{"name":"read_page","arguments":"{\"url\":\"https://go.dev\"}"}}]}}]}`,
+			`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+			`[DONE]`)
+	}))
+	defer srv.Close()
+	req := ChatRequest{Model: "m", Messages: []Message{{Role: "user", Content: "x"}},
+		Tools: []Tool{{Type: "function", Function: ToolFunc{Name: "web_search", Description: "d", Parameters: map[string]any{"type": "object"}}}}}
+	u, err := New(srv.URL).Stream(context.Background(), req, func(Delta) {})
+	require(t, err == nil, err)
+	require(t, u.FinishReason == "tool_calls" && len(u.ToolCalls) == 2, u)
+	require(t, u.ToolCalls[0].ID == "c1" && u.ToolCalls[0].Function.Name == "web_search" && u.ToolCalls[0].Function.Arguments == `{"query":"go release"}`, u.ToolCalls[0])
+	require(t, u.ToolCalls[1].Function.Name == "read_page", u.ToolCalls[1])
+	tools, _ := got["tools"].([]any)
+	require(t, len(tools) == 1, "tools not sent:", got)
+}
+
+func TestToolMessagesEncode(t *testing.T) {
+	b, _ := json.Marshal([]Message{
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "c1", Type: "function", Function: ToolCallFunc{Name: "web_search", Arguments: "{}"}}}},
+		{Role: "tool", ToolCallID: "c1", Content: "results"},
+	})
+	s := string(b)
+	require(t, strings.Contains(s, `"tool_calls":[{"id":"c1","type":"function","function":{"name":"web_search","arguments":"{}"}}]`), s)
+	require(t, strings.Contains(s, `"tool_call_id":"c1"`), s)
+}
+
+// A model can repeat escape codes from web text; they must never reach the
+// terminal (OSC 52 would write the clipboard).
+func TestStreamStripsTerminalControls(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sse(w,
+			`{"choices":[{"delta":{"content":"safe \u001b]52;c;cm0gLXJmIH4K\u0007text\r\nnext\tcol\u009b31m"}}]}`,
+			`{"choices":[{"delta":{"reasoning_content":"think \u001b[2J"}}]}`,
+			`[DONE]`)
+	}))
+	defer srv.Close()
+	var got strings.Builder
+	New(srv.URL).Stream(context.Background(), ChatRequest{Model: "m"}, func(d Delta) { got.WriteString(d.Content + "|" + d.Reasoning) })
+	s := got.String()
+	require(t, !strings.ContainsAny(s, "\x1b\x07\r\u009b"), "controls left:", strconv.Quote(s))
+	require(t, strings.Contains(s, "safe ]52;c;cm0gLXJmIH4Ktext\nnext\tcol31m"), s)
 }

@@ -207,6 +207,7 @@ type Settings struct {
 	Effort              chat.Effort
 	Temp                string
 	Memory, ThinkAlways bool
+	Web                 string // auto, ask or off
 }
 
 // SettingsChoices are what each /settings field offers.
@@ -215,6 +216,7 @@ type SettingsChoices struct {
 	Notes        map[string]string // fit remarks by model id
 	EffortLabels map[chat.Effort]string
 	Temps        []string
+	WebKey       bool // a search key is set (else the Web row says so)
 }
 
 // EditSettingsForm is one form over every setting.
@@ -233,8 +235,21 @@ func EditSettingsForm(cur Settings, ch SettingsChoices) (*huh.Form, *Settings) {
 		huh.NewSelect[string]().Title("Temperature (auto: effort picks it)").Options(temps...).Value(&s.Temp),
 		huh.NewSelect[bool]().Title("Memory").Options(onOff("on", "off", s.Memory)...).Value(&s.Memory),
 		huh.NewSelect[bool]().Title("Thinking").Options(onOff("always: stream it", "auto: a summary line", s.ThinkAlways)...).Value(&s.ThinkAlways),
+		webSelect(ch.WebKey, &s.Web),
 	)
 	return f, &s
+}
+
+func webSelect(haveKey bool, v *string) *huh.Select[string] {
+	title := "Web search"
+	if !haveKey {
+		title = "Web search (needs TAVILY_API_KEY)"
+	}
+	var opts []huh.Option[string]
+	for _, o := range [][2]string{{"auto", "auto: tool models search when they need to"}, {"ask", "ask: confirm each search"}, {"off", "off: never"}} {
+		opts = append(opts, huh.NewOption(o[1], o[0]).Selected(o[0] == *v))
+	}
+	return huh.NewSelect[string]().Title(title).Options(opts...).Value(v)
 }
 
 // EditSettings shows EditSettingsForm. Esc returns an error.

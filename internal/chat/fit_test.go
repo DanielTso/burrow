@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -70,7 +71,7 @@ func TestFitTrimsInOneBigStep(t *testing.T) {
 	require(t, reqTokens(fc.got[1]) <= 8192*40/100, reqTokens(fc.got[1]))
 	require(t, fc.got[1].Messages[1].Role == "user", fc.got[1].Messages[1]) // TestFitDropsWholeTurns, below, too
 	r3 := send(t, s, "three")
-	require(t, r3.Trimmed == 0 && fc.got[2].Messages[1] == fc.got[1].Messages[1], r3.Trimmed)
+	require(t, r3.Trimmed == 0 && reflect.DeepEqual(fc.got[2].Messages[1], fc.got[1].Messages[1]), r3.Trimmed)
 }
 
 func TestFitDropsWholeTurns(t *testing.T) {

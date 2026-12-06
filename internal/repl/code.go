@@ -190,6 +190,16 @@ func cmdUndo(ctx context.Context, a *App, _ string) error {
 	return nil
 }
 
+// CompleteFile completes a plain path (for /view) against the working
+// directory; folders end in "/".
+func (a *App) CompleteFile(word string) []string {
+	var out []string
+	for _, p := range a.completePath("@" + word) {
+		out = append(out, strings.TrimPrefix(p, "@"))
+	}
+	return out
+}
+
 // completePath completes an @path word against the working directory.
 func (a *App) completePath(word string) []string {
 	dir, err := a.codeDir()

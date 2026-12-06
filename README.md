@@ -67,9 +67,14 @@ Short names work everywhere: `-m qwen3` finds `docker.io/ai/qwen3:4b-instruct-25
 | `/system [text\|clear]` | extra instructions for this chat |
 | `/think [always\|auto]` | show the last reasoning, or stream it live |
 | `/copy` | copy the last answer (through your terminal, works over SSH) |
+| `/web <question>` | search the web and answer from the results, with sources (needs a Tavily key, see below) |
+| `/web auto\|ask\|off` | whether models that can use tools may search on their own, ask first, or never |
+| `/view <file>` | show a file formatted: Markdown as Markdown, code with colours (a scrollable pane in `--tui`) |
 | `/incognito` | a chat that isn't saved and doesn't use memory |
 | `/code <what to fix> [@file]`, `/undo` | fix something small in a file you name or pick (see below) |
 | `/help`, `/exit` | |
+
+Answers are formatted as they stream: headings, lists, tables, and code blocks in a frame labelled with their language, with colours. A table too wide for the screen turns into one short block per row instead of squeezed columns, and math written in LaTeX (`\(a \times b\)`, `\frac{1}{2}`, `x^2`) shows as `a × b`, `1/2`, `x²`. `/view notes.md` shows a file the same way.
 
 Type `/` and Enter for a list of every command: type to filter it, and pick one. While you type a command, the rest of its name and what it does show dim after the cursor; Right arrow takes it. Commands accept unique prefixes (`/exp` = `/export`), and where a prefix fits an old and a new command, the old one wins (`/se` = `/sessions`). Tab completes commands, model names and session ids. Esc (or Ctrl-C) closes a picker without changing anything. Ctrl-C stops a reply without quitting; Ctrl-D quits. Type `"""` on its own line to start and end multi-line input.
 
@@ -85,6 +90,21 @@ Type `/` and Enter for a list of every command: type to filter it, and pick one.
 - **`/code` diffs** open in their own pane you can scroll before you answer y or n.
 
 Enter sends and Alt-Enter adds a line. Tab completes a `/command`, or moves between the input, chats, chat and models. PgUp, PgDn and the mouse wheel scroll; hold Shift to select text with the mouse, or Ctrl-Y copies the last answer. Alt-T opens the temperature list (the same as `/temp`). Ctrl-B and Ctrl-P hide the sidebars (they hide by themselves on a narrow terminal), F1 lists the keys, Ctrl-C stops a reply, and Ctrl-D quits. `--tui` needs a terminal, so it doesn't combine with `-p` or piped input.
+
+## Web search
+
+Models only know what they learned in training. With a [Tavily](https://tavily.com) key, burrow can search the web for them:
+
+```sh
+export TAVILY_API_KEY=tvly-…   # or [web] tavily_key in config.toml
+burrow
+```
+
+- **On their own:** models that can use tools (gpt-oss, qwen3, granite, llama3.2) get a "search the web" and a "read this page" tool, and use them when a question needs something current. Each step shows as a dim line (`🔎 searching: …`, `📄 reading …`), and the pages used are listed after the answer.
+- **When you ask:** `/web <question>` searches, then has whichever model you're using answer from the top results, even ones that can't use tools.
+- **Control:** `/web ask` makes burrow confirm each search or page first, `/web off` stops it, and `/web auto` turns it back on. `/settings` has the same choice, and `[web] mode` in `config.toml` sets it for every run.
+
+The key goes only to Tavily, never into your chats, exports or anything on screen. burrow talks only to `api.tavily.com`; Tavily fetches the pages. Without a key, nothing goes to the internet. Web pages can be wrong or try to mislead the model, which is why the sources are always shown. Results are cut to fit the model's context window, so several searches still fit a small model; when it runs low, the model answers from what it has. A model may read a page a search returned without asking; any other address is asked about first, so a web page can't quietly send your chat elsewhere. Web search works in the chat and `--tui`, not with `-p`.
 
 ## Fixing code
 
@@ -138,6 +158,7 @@ Disk           models use 24.8 GB · 585.7 GB free
 Local models have no single effort knob, so its meaning depends on the model:
 
 - **Thinking models (Qwen3):** `off` turns thinking off; `low` / `med` / `high` think with a budget of 512 / 2048 / unlimited tokens. Changing the budget makes Model Runner reload the model.
+- **gpt-oss:** `low` / `med` / `high` set its own reasoning level, sent with each message, so nothing reloads. It can't stop thinking, so `off` is the same as `low`.
 - **Other models:** effort sets answer length and creativity: `low` ≈512 tokens at temperature 0.3, `med` ≈1536 at 0.6, `high` ≈4096 at 0.8.
 
 The status line always shows what the current effort means, and how full the chat's context is (`2.1k / 8k used`; it turns red past 75%, where burrow starts dropping the oldest turns). `/temp` overrides effort's temperature, on thinking models too, until you set it back with `/temp auto`.
@@ -171,6 +192,10 @@ reflect_model = ""         # e.g. "ai/qwen3:8B"
 
 [code]
 check = "go build ./..."   # what /code runs after an edit
+
+[web]
+mode = "auto"              # or "ask", "off"
+# tavily_key = "tvly-…"     # TAVILY_API_KEY wins; the env var keeps it out of files
 
 [models."ai/mistral"]      # correct burrow's guesses about a model (no tag = every tag)
 context = 16384

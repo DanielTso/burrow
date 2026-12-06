@@ -56,3 +56,13 @@ func Total(items []Item) int {
 	return sum
 }
 GO
+cat > "$D/shop/NOTES.md" <<'MD'
+# Shop notes
+
+| Item | Price | Notes |
+|---|---|---|
+| tea | 4 | best seller |
+| cake | 6 | 10% off with SAVE10 |
+
+With SAVE10 the cake costs \(6 \times 0.9 = 5.4\), and a full cart is \(\frac{9 \times 10}{10} = 9\).
+MD

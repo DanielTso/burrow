@@ -24,6 +24,7 @@ type Config struct {
 	Memory  MemoryConfig             `toml:"memory"`
 	Export  ExportConfig             `toml:"export"`
 	Code    CodeConfig               `toml:"code"`
+	Web     WebConfig                `toml:"web"`
 	Models  map[string]ModelOverride `toml:"models"`
 }
 
@@ -37,6 +38,13 @@ type MemoryConfig struct {
 // CodeConfig is /code's settings.
 type CodeConfig struct {
 	Check string `toml:"check"` // run after each edit; "" = go build ./... when go.mod exists
+}
+
+// WebConfig is web search's settings. The key may also come from
+// TAVILY_API_KEY, which wins.
+type WebConfig struct {
+	TavilyKey string `toml:"tavily_key"`
+	Mode      string `toml:"mode"` // auto (default), ask, off
 }
 
 type ExportConfig struct {
@@ -57,6 +65,7 @@ func Default() Config {
 		Effort:  "med",
 		Render:  "rich",
 		Memory:  MemoryConfig{Enabled: true, Reflect: true, MaxTokens: 1500},
+		Web:     WebConfig{Mode: "auto"},
 		Models:  map[string]ModelOverride{},
 	}
 }
@@ -75,6 +84,12 @@ func Load(path string) (Config, []string, error) {
 	var warns []string
 	for _, k := range md.Undecoded() {
 		warns = append(warns, fmt.Sprintf("config %s: unknown key %q (ignored)", path, k.String()))
+	}
+	switch c.Web.Mode {
+	case "auto", "ask", "off":
+	default:
+		warns = append(warns, fmt.Sprintf("config %s: web mode %q isn't auto, ask or off (using auto)", path, c.Web.Mode))
+		c.Web.Mode = "auto"
 	}
 	if c.Models == nil {
 		c.Models = map[string]ModelOverride{}

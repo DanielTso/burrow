@@ -62,6 +62,10 @@ var nonThinking = map[Effort]sampling{
 // Thinking models: toggle thinking (the budget is set via BudgetFor + Configure).
 // Other models: answer length and temperature.
 func ApplyEffort(req *dmr.ChatRequest, e Effort, c Caps) {
+	if c.Thinking && c.ReasonLevels {
+		req.ChatTemplateKwargs = map[string]any{"reasoning_effort": reasonLevel(e)}
+		return
+	}
 	if c.Thinking {
 		req.ChatTemplateKwargs = map[string]any{"enable_thinking": e != Off}
 		return
@@ -74,6 +78,29 @@ func ApplyEffort(req *dmr.ChatRequest, e Effort, c Caps) {
 	t := s.temp
 	req.Temperature = &t
 }
+
+// reasonLevel is a ReasonLevels model's level for e; off is low, its least.
+func reasonLevel(e Effort) string {
+	switch e {
+	case Med:
+		return "medium"
+	case High:
+		return "high"
+	}
+	return "low"
+}
+
+// LeastThinking is the template settings for a request that should think
+// as little as the model allows: off for qwen3-style models, low for
+// gpt-oss, which ignores enable_thinking. Other templates ignore both.
+func LeastThinking() map[string]any {
+	return map[string]any{"enable_thinking": false, "reasoning_effort": "low"}
+}
+
+// UsesBudget says whether effort sets c's thinking through a llama.cpp
+// reasoning budget, which needs a reload (qwen3). A ReasonLevels model
+// takes its level with each message instead.
+func UsesBudget(c Caps) bool { return c.Thinking && !c.ReasonLevels }
 
 // ReplyLimit is the most tokens one reply may use at e: 0 for thinking
 // models, which effort doesn't cap (the context window still does).
@@ -106,6 +133,12 @@ func Describe(e Effort, c Caps, temp *float64) string {
 	set := ""
 	if temp != nil {
 		set = " · temp " + strconv.FormatFloat(*temp, 'f', -1, 64) + " (set)"
+	}
+	if c.Thinking && c.ReasonLevels {
+		if e == Off {
+			return "thinking low (gpt-oss can't turn it off)" + set
+		}
+		return "thinking " + reasonLevel(e) + set
 	}
 	if c.Thinking {
 		b, ok := BudgetFor(e)

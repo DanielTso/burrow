@@ -8,7 +8,7 @@ import (
 // The model is told the facts it otherwise gets wrong: the OS, that it can't
 // know recent things, its real context and reply limit, and that chats are saved.
 func TestBaseSystemSaysWhereTheModelRuns(t *testing.T) {
-	s := baseSystem("darwin", 8192, 1536, true)
+	s := baseSystem("darwin", 8192, 1536, true, "")
 	for _, want := range []string{"macOS computer", "no internet access", "context window is 8192 tokens",
 		"at most about 1536 tokens", "saved automatically", "/export"} {
 		require(t, strings.Contains(s, want), want, s)
@@ -17,7 +17,7 @@ func TestBaseSystemSaysWhereTheModelRuns(t *testing.T) {
 }
 
 func TestBaseSystemThinkingAndIncognito(t *testing.T) {
-	s := baseSystem("windows", 16384, 0, false)
+	s := baseSystem("windows", 16384, 0, false, "")
 	require(t, strings.Contains(s, "Windows computer") && strings.Contains(s, "context window is 16384 tokens."), s)
 	require(t, !strings.Contains(s, "at most about"), "no reply cap to mention", s)
 	require(t, strings.Contains(s, "incognito") && !strings.Contains(s, "saved automatically"), s)

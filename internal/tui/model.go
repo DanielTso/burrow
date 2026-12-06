@@ -87,6 +87,37 @@ type formModal struct {
 	done chan error
 }
 
+type docModal struct {
+	title, markdown string
+	vp              viewport.Model
+	w               int  // the width vp's content was rendered at
+	formatting      bool // a background format is under way
+}
+
+// docFormattedMsg is a /view document formatted for width.
+type docFormattedMsg struct {
+	doc     *docModal
+	width   int
+	content string
+}
+
+// formatDoc formats the open document for the pane's width off the UI
+// loop: a big file takes seconds. It uses its own renderer (the
+// transcript's isn't safe to share across goroutines).
+func (m *model) formatDoc() tea.Cmd {
+	d := m.doc
+	if d == nil {
+		return nil
+	}
+	w, _ := m.modalSize()
+	width, md, style := w-2, d.markdown, m.app.Term.Style
+	d.formatting = true
+	return func() tea.Msg {
+		r := ui.GlamourRenderer(style, func() int { return width })
+		return docFormattedMsg{doc: d, width: width, content: ui.RenderDocument(r, md)}
+	}
+}
+
 type diffModal struct {
 	vp   viewport.Model
 	done chan diffAnswer
@@ -129,6 +160,7 @@ type model struct {
 
 	form *formModal
 	diff *diffModal
+	doc  *docModal
 	help bool
 
 	chats     []chatRow
@@ -195,6 +227,11 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 			m.chatsOn, m.sideOn, m.sized = m.w >= 110, m.w >= 80, true
 		}
 		m.trDirty = true
+		if m.doc != nil {
+			if w, _ := m.modalSize(); w-2 != m.doc.w && !m.doc.formatting {
+				return m.formatDoc()
+			}
+		}
 		if m.form != nil {
 			w, h := m.modalSize()
 			m.form.form.WithWidth(w)
@@ -271,6 +308,15 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		vp.SetContent(strings.Join(ui.DiffLines(m.app.Term, msg.diff), "\n"))
 		m.diff = &diffModal{vp: vp, done: msg.done}
 		return nil
+	case docMsg:
+		m.doc = &docModal{title: msg.title, markdown: msg.markdown, vp: viewport.New()}
+		return m.formatDoc()
+	case docFormattedMsg:
+		if d := m.doc; d != nil && d == msg.doc {
+			d.w, d.formatting = msg.width, false
+			d.vp.SetContent(msg.content)
+		}
+		return nil
 	case execMsg:
 		return tea.ExecProcess(msg.cmd, func(err error) tea.Msg { msg.done <- err; return execDoneMsg{} })
 	case chatsMsg:
@@ -292,6 +338,10 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		}
 		if m.diff != nil {
 			m.scroll(&m.diff.vp, msg.Mouse().Button)
+			return nil
+		}
+		if m.doc != nil {
+			m.scroll(&m.doc.vp, msg.Mouse().Button)
 			return nil
 		}
 		m.scroll(&m.view, msg.Mouse().Button)
@@ -388,6 +438,10 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.diff != nil {
 		m.diffKey(k)
+		return nil
+	}
+	if m.doc != nil {
+		m.docKey(k.String())
 		return nil
 	}
 	if m.help {
@@ -716,6 +770,8 @@ func (m *model) complete() bool {
 		cands = repl.TempPresets()
 	case "memory":
 		cands = []string{"on", "off"}
+	case "view":
+		cands = m.app.CompleteFile(arg) // reads the folder only; App's state is untouched
 	}
 	return m.completeFrom("/"+cmd.Name+" ", arg, cands)
 }
@@ -734,7 +790,11 @@ func (m *model) completeFrom(before, word string, cands []string) bool {
 	case 0:
 		return false
 	case 1:
-		m.setInput(before + match[0] + " ")
+		if strings.HasSuffix(match[0], "/") { // a folder: keep going inside it
+			m.setInput(before + match[0])
+		} else {
+			m.setInput(before + match[0] + " ")
+		}
 		return true
 	}
 	p := match[0]
@@ -778,6 +838,26 @@ func (m *model) diffKey(k tea.KeyPressMsg) {
 		d.vp.GotoTop()
 	case "end", "G":
 		d.vp.GotoBottom()
+	}
+}
+
+func (m *model) docKey(s string) {
+	vp := &m.doc.vp
+	switch s {
+	case "esc", "q", "ctrl+c", "enter":
+		m.doc = nil
+	case "up", "k":
+		vp.ScrollUp(1)
+	case "down", "j":
+		vp.ScrollDown(1)
+	case "pgup", "b":
+		vp.PageUp()
+	case "pgdown", "space", "f":
+		vp.PageDown()
+	case "home", "g":
+		vp.GotoTop()
+	case "end", "G":
+		vp.GotoBottom()
 	}
 }
 

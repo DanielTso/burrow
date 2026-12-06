@@ -43,6 +43,7 @@ func TestUserMessageOrderAndNoLineNumbers(t *testing.T) {
 func TestRequestSettings(t *testing.T) {
 	r := Request("m", []dmr.Message{{Role: "user", Content: "hi"}})
 	require(t, r.ChatTemplateKwargs["enable_thinking"] == false, r.ChatTemplateKwargs)
+	require(t, r.ChatTemplateKwargs["reasoning_effort"] == "low", "gpt-oss ignores enable_thinking:", r.ChatTemplateKwargs)
 	require(t, r.Temperature != nil && *r.Temperature == 0.2 && r.MaxTokens == 700, r)
 	require(t, r.Model == "m" && len(r.Messages) == 2 && r.Messages[0].Role == "system" && r.Messages[1].Content == "hi", r.Messages)
 }

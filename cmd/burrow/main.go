@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -22,6 +23,7 @@ import (
 	"burrow/internal/store"
 	"burrow/internal/tui"
 	"burrow/internal/ui"
+	"burrow/internal/web"
 )
 
 var version = "dev"
@@ -140,6 +142,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, env func(stri
 		Pickers: repl.TermPickers{}, Getenv: env,
 	}
 	a.DetectHW()
+	if key := cmp.Or(env("TAVILY_API_KEY"), cfg.Web.TavilyKey); key != "" {
+		base := env("BURROW_TAVILY_URL") // for tests: a local or https server
+		if !web.SafeBaseURL(base) {
+			return fail(2, "BURROW_TAVILY_URL must be https, or http to localhost (the key would travel in clear)")
+		}
+		a.Web = &web.Tavily{Key: key, BaseURL: base}
+	}
 	if oneShot {
 		a.Err = stderr // keep diagnostics out of the answer
 	}

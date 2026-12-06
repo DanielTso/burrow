@@ -14,6 +14,9 @@ import (
 // Caps is what burrow believes a model can do.
 type Caps struct {
 	Thinking, Tools bool
+	// ReasonLevels: thinking is set per message as low, medium or high and
+	// can't be turned off (gpt-oss), instead of a reasoning budget.
+	ReasonLevels    bool
 	ParamsB         float64 // billions of parameters, 0 if unknown
 	Context         int     // context window burrow trims to (0 until known)
 	ContextExplicit bool    // Context came from the user's config, so burrow sets it
@@ -38,10 +41,13 @@ func untagged(ref string) string {
 }
 
 var builtin = map[string]Caps{
-	"qwen3":    {Thinking: true, Tools: true},
-	"smollm3":  {Tools: true},
-	"llama3.2": {Tools: true},
-	"llama3.1": {Tools: true},
+	"qwen3": {Thinking: true, Tools: true},
+
+	"gpt-oss":           {Thinking: true, Tools: true, ReasonLevels: true},
+	"gpt-oss-safeguard": {Thinking: true, Tools: true, ReasonLevels: true},
+	"smollm3":           {Tools: true},
+	"llama3.2":          {Tools: true},
+	"llama3.1":          {Tools: true},
 
 	"granite-4.0-micro":   {Tools: true},
 	"granite-4.0-h-tiny":  {Tools: true},

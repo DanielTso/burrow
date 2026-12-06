@@ -49,12 +49,14 @@ type fakeChat struct {
 	replies []string // one per call; last repeats
 	err     error
 	calls   int
+	got     []dmr.ChatRequest
 }
 
 func (f *fakeChat) Stream(_ context.Context, r dmr.ChatRequest, on func(dmr.Delta)) (dmr.Usage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
+	f.got = append(f.got, r)
 	if f.err != nil {
 		return dmr.Usage{}, f.err
 	}
@@ -684,4 +686,16 @@ func TestDiffGoesToPickersThatShowIt(t *testing.T) {
 	ok, err := replUI{a}.ConfirmDiff("+new\n")
 	require(t, ok && err == nil && d.shown == "+new\n", ok, err, d.shown)
 	require(t, !strings.Contains(out.String(), "+new"), "diff printed inline too")
+}
+
+// gpt-oss's effort travels with each message: /effort must not reload it
+// (no _configure) or ask about a reload.
+func TestEffortOnGptOssDoesNotReload(t *testing.T) {
+	a, out, posts := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	a.Sess.Model, a.Sess.Caps = "ai/gpt-oss", chat.CapsFor(dmr.Model{ID: "ai/gpt-oss"}, nil, 8192)
+	before := len(*posts)
+	require(t, cmdEffort(context.Background(), a, "high") == nil)
+	require(t, len(*posts) == before, "reloaded:", (*posts)[before:])
+	require(t, len(a.Pickers.(*fakePickers).asked) == 0, "asked:", a.Pickers.(*fakePickers).asked)
+	require(t, strings.Contains(out.String(), "thinking high"), out.String())
 }

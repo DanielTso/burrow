@@ -12,7 +12,7 @@ burrow              # pick a model and chat
 burrow --tui        # the same, full screen, with live panels
 ```
 
-In a chat, type `/` and Enter to see every command. `/settings` changes the model, effort, temperature, memory and how thinking is shown in one place, and `/search` finds old chats by what was said in them. `burrow --tui` adds panels for your chats, the model's thinking, your models and your machine (see the [README](../../README.md#full-screen---tui)).
+In a chat, type `/` and Enter to see every command. `/settings` changes the model, effort, temperature, memory and how thinking is shown in one place, and `/search` finds old chats by what was said in them. `burrow --tui` adds panels for your chats, the model's thinking, your models and your machine (see the [README](../../README.md#full-screen---tui)). With a Tavily key, models can search the web too ([web search](../../README.md#web-search)), and `/view notes.md` shows a file formatted.
 
 New to local models? Read the pages in this order:
 

@@ -23,6 +23,7 @@ type Snapshot struct {
 	Models           []ModelRow
 	HW               *hw.Memory // nil: fit checks are off
 	OffMachine       string     // why the machine's memory isn't Model Runner's ("" when it is)
+	Web              string     // "tavily · auto", "off", "no key"
 }
 
 // ModelRow is one local model, with how it fits this machine ("" unknown).
@@ -33,7 +34,10 @@ type ModelRow struct {
 // Snapshot reads the chat's state. Call it only where App is safe to read
 // (between commands).
 func (a *App) Snapshot() Snapshot {
-	s := Snapshot{Cwd: a.displayCwd(), ThinkAlways: a.ThinkAlways, HW: a.HW, OffMachine: a.offMachine()}
+	s := Snapshot{Cwd: a.displayCwd(), ThinkAlways: a.ThinkAlways, HW: a.HW, OffMachine: a.offMachine(), Web: "no key"}
+	if a.Web != nil {
+		s.Web = a.Web.Name() + " · " + a.Cfg.Web.Mode
+	}
 	for _, m := range a.Models {
 		s.Models = append(s.Models, ModelRow{ID: m.ID, Size: m.Size, Params: m.Params, Fit: a.fit(m).String()})
 	}

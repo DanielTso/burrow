@@ -19,10 +19,15 @@ type Chatter interface {
 // baseSystem tells the model where it runs and what it can't know, so it
 // doesn't claim a 128k context, deny that chats are saved, or present old
 // knowledge as current. replyMax 0 means effort sets no reply cap.
-func baseSystem(goos string, window, replyMax int, saved bool) string {
+// toolNote, when set, replaces "no internet access" (the model has tools).
+func baseSystem(goos string, window, replyMax int, saved bool, toolNote string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are Burrow, a helpful assistant running locally on the user's %s computer, in their terminal, through Docker Model Runner. ", osName(goos))
-	b.WriteString("You have no internet access and your knowledge stops at your training date, so say so when asked about recent things such as the latest products or news. ")
+	if toolNote != "" {
+		b.WriteString("Your own knowledge stops at your training date. " + toolNote + " ")
+	} else {
+		b.WriteString("You have no internet access and your knowledge stops at your training date, so say so when asked about recent things such as the latest products or news. ")
+	}
 	fmt.Fprintf(&b, "Your context window is %d tokens", window)
 	if replyMax > 0 {
 		fmt.Fprintf(&b, " and a reply can be at most about %d tokens", replyMax)
@@ -49,18 +54,35 @@ func osName(goos string) string {
 	return goos
 }
 
+// ToolRunner gives the model tools for a message (web search). Run returns
+// the text the model gets back; a failure is described in it, so the
+// model can say so instead of the whole reply failing.
+type ToolRunner interface {
+	Specs() []dmr.Tool
+	Note() string                                                  // what the system prompt says about the tools
+	Run(ctx context.Context, call dmr.ToolCall, budget int) string // budget: most tokens the result may take
+}
+
+// maxToolRounds caps how many times one message may go to the tools; the
+// round after that gets no tools, so the model has to answer.
+const maxToolRounds = 4
+
 // Session is one conversation.
 type Session struct {
 	ID         string
 	Model      string
 	Caps       Caps
 	Effort     Effort
-	Temp       *float64 // /temp override; nil: effort picks the temperature
-	System     string   // extra instructions from /system
-	MemoryText string   // contents of USER.md ("" when memory is off)
-	History    []dmr.Message
-	Incognito  bool
-	UserTurns  int
+	Temp       *float64   // /temp override; nil: effort picks the temperature
+	System     string     // extra instructions from /system
+	MemoryText string     // contents of USER.md ("" when memory is off)
+	Tools      ToolRunner // offered with each message when set (and the model has Caps.Tools)
+	// SaveQuestion, when set, is saved as the user's message instead of what
+	// was sent (/web sends results plus the question); it lasts one Send.
+	SaveQuestion string
+	History      []dmr.Message
+	Incognito    bool
+	UserTurns    int
 
 	warned bool // a save failure was already reported
 
@@ -84,6 +106,7 @@ type Reply struct {
 	CutOff             bool   // the reply hit the length limit
 	Warning            string // set once per chat when saving failed
 	Trimmed            int    // old messages dropped by this send to fit the context window
+	ToolsExhausted     bool   // the model kept asking for tools and gave no answer
 }
 
 // NewSession starts a conversation. Its store row is created by the first
@@ -115,10 +138,23 @@ func Resume(st *store.Store, cl Chatter, id string, caps Caps, eff Effort, memor
 
 func (s *Session) SwitchModel(model string, caps Caps) { s.Model, s.Caps = model, caps }
 
+// tools is the runner to offer, or nil: only a model that can call tools
+// gets them.
+func (s *Session) tools() ToolRunner {
+	if s.Tools == nil || !s.Caps.Tools {
+		return nil
+	}
+	return s.Tools
+}
+
 // SystemPrompt is what this session sends as the system message now: it
 // changes with the model, effort, memory and /system.
 func (s *Session) SystemPrompt() string {
-	base := baseSystem(runtime.GOOS, s.Caps.Context, ReplyLimit(s.Effort, s.Caps), !s.Incognito)
+	note := ""
+	if s.tools() != nil {
+		note = s.Tools.Note()
+	}
+	base := baseSystem(runtime.GOOS, s.Caps.Context, ReplyLimit(s.Effort, s.Caps), !s.Incognito, note)
 	return BuildSystem(base, s.MemoryText, s.System)
 }
 
@@ -232,6 +268,7 @@ func (s *Session) trim(system string, atLeastOne bool) int {
 // A cancelled reply (Ctrl-C) is kept and saved as interrupted, with a nil error.
 // A connection that drops mid-reply is kept and saved too, and its error returned.
 func (s *Session) Send(ctx context.Context, user string, onDelta func(dmr.Delta)) (Reply, error) {
+	defer func() { s.SaveQuestion = "" }()
 	s.History = append(s.History, dmr.Message{Role: "user", Content: user})
 
 	system := s.SystemPrompt()
@@ -242,8 +279,13 @@ func (s *Session) Send(ctx context.Context, user string, onDelta func(dmr.Delta)
 	}
 
 	var content, reasoning strings.Builder
+	tools := s.tools()
+	offer := tools != nil
 	stream := func() (dmr.Usage, error) {
 		req := dmr.ChatRequest{Model: s.Model, Messages: msgs}
+		if offer {
+			req.Tools = tools.Specs()
+		}
 		ApplyEffort(&req, s.Effort, s.Caps)
 		if s.Temp != nil {
 			t := *s.Temp
@@ -267,8 +309,58 @@ func (s *Session) Send(ctx context.Context, user string, onDelta func(dmr.Delta)
 			usage, err = stream()
 		}
 	}
-	r := Reply{Content: content.String(), Reasoning: reasoning.String(), Usage: usage, Trimmed: dropped,
+	// The model asked for tools: run them, add the exchange and ask again.
+	// It stays in history (pending, then History) so follow-ups can use it.
+	// Results share the room left after the prompt so far and a reserve for
+	// the answer; when it runs low, the next round offers no tools.
+	var pending []dmr.Message
+	pendingTokens := func() int {
+		n := 0
+		for _, m := range pending {
+			n += len(m.Content) + len(m.ReasoningContent) + 64 // + the call's own fields
+		}
+		return (n + 2) / 3
+	}
+	reserve := max(2*replyFloor, s.Caps.Context/4)
+	left := func() int { return s.Caps.Context - s.estimate(system) - pendingTokens() - slack - reserve }
+	const minResult = 150          // tokens: less isn't worth a result
+	answerFrom, reasonFrom := 0, 0 // where the current round's content and reasoning start
+	for round := 1; err == nil && offer && len(usage.ToolCalls) > 0; round++ {
+		said := content.String()[answerFrom:]
+		pending = append(pending, dmr.Message{Role: "assistant", Content: said,
+			ReasoningContent: reasoning.String()[reasonFrom:], ToolCalls: usage.ToolCalls})
+		answerFrom, reasonFrom = content.Len(), reasoning.Len()
+		per := left() / len(usage.ToolCalls)
+		for _, c := range usage.ToolCalls {
+			res := "cancelled by the user"
+			switch {
+			case ctx.Err() != nil:
+			case per < minResult:
+				res = "No room is left in the context window for more web results; answer from what you already have."
+			default:
+				res = tools.Run(ctx, c, per)
+			}
+			pending = append(pending, dmr.Message{Role: "tool", ToolCallID: c.ID, Content: res})
+		}
+		if err = ctx.Err(); err != nil {
+			break
+		}
+		offer = round < maxToolRounds && left() >= 2*minResult
+		msgs = append(s.messages(system), pending...)
+		room = s.Caps.Context - s.estimate(system) - pendingTokens() - slack
+		if room < replyFloor {
+			err = fmt.Errorf("the web results filled %s's %d-token context — ask something narrower", s.Model, s.Caps.Context)
+			break
+		}
+		if strings.TrimSpace(said) != "" {
+			onDelta(dmr.Delta{Content: "\n\n"}) // keep "Let me check." apart from the answer (shown, not saved)
+		}
+		usage, err = stream()
+	}
+	exhausted := err == nil && tools != nil && len(usage.ToolCalls) > 0
+	r := Reply{Content: content.String()[answerFrom:], Reasoning: reasoning.String(), Usage: usage, Trimmed: dropped,
 		CutOff: usage.FinishReason == "length"}
+	r.ToolsExhausted = exhausted && strings.TrimSpace(r.Content) == ""
 	if err == nil && usage.PromptTokens > 0 {
 		s.lastTotal, s.lastSystem, s.lastWindow = usage.PromptTokens+usage.CompletionTokens, system, s.Caps.Context
 	} else {
@@ -289,7 +381,12 @@ func (s *Session) Send(ctx context.Context, user string, onDelta func(dmr.Delta)
 		return r, err
 	}
 	s.UserTurns++
-	r.Warning = s.save(store.StoredMessage{Role: "user", Content: user, Model: s.Model, Effort: string(s.Effort)})
+	saved := user
+	if s.SaveQuestion != "" {
+		saved = s.SaveQuestion
+	}
+	r.Warning = s.save(store.StoredMessage{Role: "user", Content: saved, Model: s.Model, Effort: string(s.Effort)})
+	s.History = append(s.History, pending...)
 	s.History = append(s.History, dmr.Message{Role: "assistant", Content: r.Content})
 	if w := s.save(store.StoredMessage{Role: "assistant", Content: r.Content, Reasoning: r.Reasoning, Model: s.Model,
 		Effort: string(s.Effort), TokensIn: usage.PromptTokens, TokensOut: usage.CompletionTokens, Interrupted: r.Interrupted}); w != "" {

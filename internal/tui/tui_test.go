@@ -3,6 +3,8 @@ package tui
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -77,20 +79,28 @@ func TestNotesAndMessagesStaySeparate(t *testing.T) {
 }
 
 func TestAnswerRendersFinishedBlocksOnce(t *testing.T) {
-	n := 0
-	tr := plainTranscript(&n)
+	var rendered []string
+	tr := plainTranscript(nil)
+	base := tr.render
+	tr.render = func(md string, w int) (string, error) { rendered = append(rendered, md); return base(md, w) }
 	e := tr.startAnswer()
 	e.md = "first para\n\nsecond"
 	got := tr.view(80)
-	require(t, got == "[first para]\n\nsecond", "streaming", got)
+	require(t, got == "[first para]\n\n[second]", "streaming", got)
 	e.md += " still going"
 	e.dirty = true
-	tr.view(80)
-	require(t, n == 1, "rendered again:", n)
+	got = tr.view(80)
+	require(t, got == "[first para]\n\n[second still going]", "unfinished block not formatted live:", got)
+	n := 0
+	for _, r := range rendered {
+		if strings.Contains(r, "first para") {
+			n++
+		}
+	}
+	require(t, n == 1, "finished block rendered", n, "times")
 	e.done, e.dirty = true, true
 	got = tr.view(80)
 	require(t, got == "[first para]\n\n[second still going]", "done", got)
-	require(t, n == 2, "renders", n)
 }
 
 // newTestModel is a sized model with a jobs channel to inspect.
@@ -544,4 +554,84 @@ func TestBrowsePickDownloadsInTheBackground(t *testing.T) {
 	m.Update(bgPullMsg("ai/gemma3n"))
 	require(t, len(m.pulls) == 1 && m.pulls[0].ref == "ai/gemma3n", m.pulls)
 	require(t, len(jobs) == 0, "a background pull took the worker")
+}
+
+func TestViewOpensAScrollablePane(t *testing.T) {
+	m, _ := newTestModel(t)
+	var body strings.Builder
+	body.WriteString("# Guide\n\nUses \\(a \\times b\\).\n\n")
+	for i := range 80 {
+		body.WriteString("line " + string(rune('a'+i%26)) + "\n\n")
+	}
+	_, cmd := m.Update(docMsg{title: "guide.md", markdown: body.String()})
+	m.Update(cmd()) // the background format
+	s := stripANSI(m.render())
+	require(t, strings.Contains(s, "guide.md") && strings.Contains(s, "Guide") && strings.Contains(s, "a × b"), s)
+	top := m.doc.vp.YOffset()
+	m.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
+	require(t, m.doc.vp.YOffset() > top, "PgDn didn't scroll")
+	press(m, "esc")
+	require(t, m.doc == nil, "Esc didn't close")
+}
+
+func TestPickersViewDocumentDoesNotWait(t *testing.T) {
+	msgs := make(chan tea.Msg, 1)
+	p := pickers{func(m tea.Msg) { msgs <- m }}
+	require(t, p.ViewDocument("a.md", "# A") == nil)
+	d, ok := (<-msgs).(docMsg)
+	require(t, ok && d.title == "a.md" && d.markdown == "# A", d)
+}
+
+func TestTabCompletesViewPaths(t *testing.T) {
+	m, _ := newTestModel(t)
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "docs"), 0o755)
+	os.WriteFile(filepath.Join(dir, "docs", "guide.md"), []byte("# g"), 0o644)
+	m.app.Cwd, m.app.Getenv = dir, func(string) string { return "" }
+	press(m, "/view do", "tab")
+	require(t, m.input.Value() == "/view docs/", "got", m.input.Value())
+	press(m, "g", "tab")
+	require(t, m.input.Value() == "/view docs/guide.md ", "got", m.input.Value())
+}
+
+// A tool step printed while the reply is being written shows above it.
+func TestToolStepsShowAboveTheLiveAnswer(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.Update(turnStartMsg{})
+	m.Update(outMsg("🔎 searching: go release\n"))
+	m.Update(deltaMsg{Content: "Go 1.27.4."})
+	m.Update(turnEndMsg{})
+	m.Update(outMsg("sources:\n"))
+	v := stripANSI(m.tr.view(80))
+	s, a, src := strings.Index(v, "searching"), strings.Index(v, "Go 1.27.4"), strings.Index(v, "sources")
+	require(t, s >= 0 && a > s && src > a, "order wrong:\n", v)
+}
+
+func TestDashboardShowsWeb(t *testing.T) {
+	m, _ := newTestModel(t)
+	m.snap = repl.Snapshot{Model: "ai/x", Window: 8192, Web: "tavily · auto"}
+	require(t, strings.Contains(stripANSI(strings.Join(m.dashboard(32), "\n")), "web    tavily · auto"), m.dashboard(32))
+}
+
+// Final review W4: a long or code block still being written shows raw, so
+// a long code answer doesn't re-render on every token.
+func TestBigUnfinishedBlocksStayRaw(t *testing.T) {
+	var rendered []string
+	tr := plainTranscript(nil)
+	base := tr.render
+	tr.render = func(md string, w int) (string, error) { rendered = append(rendered, md); return base(md, w) }
+	e := tr.startAnswer()
+	e.md = "```go\nfunc main() {\n"
+	tr.view(80)
+	e.md, e.dirty = strings.Repeat("word ", 1000), true
+	tr.view(80)
+	require(t, len(rendered) == 0, "rendered unfinished big blocks:", len(rendered))
+}
+
+// Final review W9: the /view pane formats off the UI loop.
+func TestViewPaneFormatsInTheBackground(t *testing.T) {
+	m, _ := newTestModel(t)
+	cmd := m.update(docMsg{title: "a.md", markdown: "# Hi"})
+	require(t, m.doc != nil && cmd != nil, "no background format")
+	require(t, strings.Contains(stripANSI(m.render()), "formatting"), "no placeholder while formatting")
 }

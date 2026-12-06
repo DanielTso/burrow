@@ -47,10 +47,20 @@ type transcript struct {
 	dim     func(string) string
 }
 
-// openNote is the note text goes into: the last entry if it is one.
+// openNote is the note text goes into: the last entry if it is one. While
+// a reply is still being written, notes (tool steps) go above it.
 func (t *transcript) openNote() *entry {
-	if n := len(t.entries); n > 0 && t.entries[n-1].kind == note {
+	n := len(t.entries)
+	if n > 0 && t.entries[n-1].kind == note {
 		return t.entries[n-1]
+	}
+	if n > 0 && t.entries[n-1].kind == answer && !t.entries[n-1].done {
+		if n > 1 && t.entries[n-2].kind == note {
+			return t.entries[n-2]
+		}
+		e := &entry{kind: note, lines: []string{""}}
+		t.entries = append(t.entries[:n-1], e, t.entries[n-1])
+		return e
 	}
 	e := &entry{kind: note, lines: []string{""}}
 	t.entries = append(t.entries, e)
@@ -184,8 +194,8 @@ func (t *transcript) draw(e *entry, width int) string {
 	return t.drawAnswer(e, width)
 }
 
-// drawAnswer formats each finished Markdown block once, and shows the
-// unfinished one raw, as the inline renderer does.
+// drawAnswer formats each finished Markdown block once (cached), and the
+// unfinished one on every redraw.
 func (t *transcript) drawAnswer(e *entry, width int) string {
 	if e.w != width {
 		e.blocks, e.split, e.w = nil, 0, width
@@ -212,7 +222,20 @@ func (t *transcript) drawAnswer(e *entry, width int) string {
 	}
 	parts = append(parts, e.blocks...)
 	if r := strings.TrimRight(rest, "\n"); r != "" {
-		parts = append(parts, ansi.Wrap(r, max(width-2, 10), ""))
+		// A short unfinished paragraph is formatted on every redraw, so marks
+		// like ** don't flash raw. A code block or a long one stays raw until
+		// it's done: formatting it on every token would make the UI crawl.
+		lead := strings.TrimLeft(r, " ")
+		big := len(r) > 3000 || strings.HasPrefix(lead, "```") || strings.HasPrefix(lead, "~~~")
+		out, err := "", error(nil)
+		if !big {
+			out, err = t.render(r, width)
+		}
+		if !big && err == nil {
+			parts = append(parts, strings.Trim(out, "\n"))
+		} else {
+			parts = append(parts, ansi.Wrap(r, max(width-2, 10), ""))
+		}
 	}
 	return strings.Join(parts, "\n\n")
 }

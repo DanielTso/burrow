@@ -135,8 +135,13 @@ func cols(l string) int {
 	return c
 }
 
-// GlamourRenderer formats Markdown for the terminal. style is "dark" or "light".
+// GlamourRenderer formats Markdown for the terminal. style is "dark" or
+// "light". Tables are drawn here (Glamour cuts headers and breaks words in
+// narrow columns) and LaTeX math is made readable first.
 func GlamourRenderer(style string, width func() int) func(string) (string, error) {
+	if style != "light" {
+		style = "dark" // "" would pick Glamour's plain-text style, which shows fences raw
+	}
 	cache := map[int]*glamour.TermRenderer{}
 	return func(md string) (string, error) {
 		w := width()
@@ -146,6 +151,13 @@ func GlamourRenderer(style string, width func() int) func(string) (string, error
 		if w > 120 {
 			w = 120
 		}
+		if out, ok := renderCode(md, w, style); ok {
+			return out, nil
+		}
+		if out, ok := renderTable(md, w); ok {
+			return out, nil
+		}
+		md = ReadableMath(md)
 		tr, ok := cache[w]
 		if !ok {
 			var err error

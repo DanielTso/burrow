@@ -4,6 +4,7 @@ import (
 	"path"
 	"strings"
 
+	"burrow/internal/chat"
 	"burrow/internal/dmr"
 )
 
@@ -107,7 +108,7 @@ func TrimCheckOutput(s string) string {
 	return out
 }
 
-// Request is every /code request: thinking off, low temperature, a short reply.
+// Request is every /code request: least thinking, low temperature, a short reply.
 func Request(model string, msgs []dmr.Message) dmr.ChatRequest {
 	t := 0.2
 	return dmr.ChatRequest{
@@ -115,6 +116,6 @@ func Request(model string, msgs []dmr.Message) dmr.ChatRequest {
 		Messages:           append([]dmr.Message{{Role: "system", Content: SystemPrompt}}, msgs...),
 		MaxTokens:          replyTokens,
 		Temperature:        &t,
-		ChatTemplateKwargs: map[string]any{"enable_thinking": false},
+		ChatTemplateKwargs: chat.LeastThinking(),
 	}
 }

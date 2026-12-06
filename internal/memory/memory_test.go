@@ -102,7 +102,7 @@ func TestReflectParsesWrappedJSON(t *testing.T) {
 	f := &fake{out: "Sure!\n```json\n{\"facts\":[\"Uses Fedora\",\"Learning Go\",\"x\",\"y\"]}\n```"}
 	facts, err := Reflect(context.Background(), f, "ai/qwen3", transcript, nil, 8192)
 	require(t, err == nil && len(facts) == 3 && facts[0] == "Uses Fedora", facts, err)
-	require(t, f.got.Model == "ai/qwen3" && f.got.ChatTemplateKwargs["enable_thinking"] == false &&
+	require(t, f.got.Model == "ai/qwen3" && f.got.ChatTemplateKwargs["enable_thinking"] == false && f.got.ChatTemplateKwargs["reasoning_effort"] == "low" &&
 		f.got.MaxTokens == 300 && *f.got.Temperature == 0.2, f.got)
 	require(t, strings.Contains(f.got.Messages[len(f.got.Messages)-1].Content, "learning Go"), f.got.Messages)
 }
@@ -145,4 +145,19 @@ func TestReflectHugeLastMessageIsCut(t *testing.T) {
 	f := &fake{out: `{"facts":[]}`}
 	Reflect(context.Background(), f, "m", []dmr.Message{{Role: "user", Content: strings.Repeat("y", 50000)}}, nil, 8192)
 	require(t, len(f.got.Messages[0].Content) <= 8192*50/100*3, len(f.got.Messages[0].Content))
+}
+
+// Web results are tool messages: they aren't facts about the user.
+func TestReflectSkipsToolMessages(t *testing.T) {
+	f := &fake{out: `{"facts":[]}`}
+	tr := []dmr.Message{
+		{Role: "user", Content: "latest go?"},
+		{Role: "assistant", ToolCalls: []dmr.ToolCall{{ID: "c1"}}},
+		{Role: "tool", ToolCallID: "c1", Content: "SECRET-WEB-TEXT about someone else"},
+		{Role: "assistant", Content: "Go 1.27.4"},
+	}
+	Reflect(context.Background(), f, "m", tr, nil, 8192)
+	got := f.got.Messages[0].Content
+	require(t, !strings.Contains(got, "SECRET-WEB-TEXT") && !strings.Contains(got, "tool:") && !strings.Contains(got, "assistant: \n"), got)
+	require(t, strings.Contains(got, "latest go?") && strings.Contains(got, "Go 1.27.4"), got)
 }

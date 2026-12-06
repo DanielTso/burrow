@@ -10,9 +10,35 @@ import (
 )
 
 type Message struct {
-	Role             string `json:"role"`
-	Content          string `json:"content"`
-	ReasoningContent string `json:"reasoning_content,omitempty"`
+	Role             string     `json:"role"`
+	Content          string     `json:"content"`
+	ReasoningContent string     `json:"reasoning_content,omitempty"`
+	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`   // assistant: the tools it asked for
+	ToolCallID       string     `json:"tool_call_id,omitempty"` // tool: which call this answers
+}
+
+// Tool is a function the model may call (OpenAI's "tools" format).
+type Tool struct {
+	Type     string   `json:"type"` // "function"
+	Function ToolFunc `json:"function"`
+}
+
+type ToolFunc struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Parameters  any    `json:"parameters"` // a JSON schema
+}
+
+// ToolCall is one call the model made.
+type ToolCall struct {
+	ID       string       `json:"id"`
+	Type     string       `json:"type"`
+	Function ToolCallFunc `json:"function"`
+}
+
+type ToolCallFunc struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"` // JSON text
 }
 
 type StreamOptions struct {
@@ -22,6 +48,7 @@ type StreamOptions struct {
 type ChatRequest struct {
 	Model              string         `json:"model"`
 	Messages           []Message      `json:"messages"`
+	Tools              []Tool         `json:"tools,omitempty"`
 	Stream             bool           `json:"stream"`
 	MaxTokens          int            `json:"max_tokens,omitempty"`
 	Temperature        *float64       `json:"temperature,omitempty"`
@@ -37,11 +64,12 @@ type Delta struct {
 // Usage is what the server reported about a reply. The last three fields
 // come from llama.cpp's timings and finish_reason, not the usage object.
 type Usage struct {
-	PromptTokens     int     `json:"prompt_tokens"`
-	CompletionTokens int     `json:"completion_tokens"`
-	CachedTokens     int     `json:"-"` // prompt tokens reused from the cache
-	GenPerSec        float64 `json:"-"`
-	FinishReason     string  `json:"-"` // "stop", "length", ...
+	PromptTokens     int        `json:"prompt_tokens"`
+	CompletionTokens int        `json:"completion_tokens"`
+	CachedTokens     int        `json:"-"` // prompt tokens reused from the cache
+	GenPerSec        float64    `json:"-"`
+	FinishReason     string     `json:"-"` // "stop", "length", "tool_calls", ...
+	ToolCalls        []ToolCall `json:"-"` // the tools the reply asked for, if any
 }
 
 type chunk struct {
@@ -49,6 +77,15 @@ type chunk struct {
 		Delta struct {
 			Content          string `json:"content"`
 			ReasoningContent string `json:"reasoning_content"`
+			ToolCalls        []struct {
+				Index    int    `json:"index"`
+				ID       string `json:"id"`
+				Type     string `json:"type"`
+				Function struct {
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+				} `json:"function"`
+			} `json:"tool_calls"`
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
@@ -85,6 +122,34 @@ func errorText(raw json.RawMessage) string {
 	return strings.TrimSpace(string(raw))
 }
 
+// CleanText removes the characters that could drive a terminal: ESC and
+// the other C0 controls (newline and tab stay), carriage return, DEL and
+// the C1 range. Models can repeat them from web text, and an OSC 52
+// sequence would write the clipboard. Everything burrow prints that came
+// from a model or the web goes through here.
+func CleanText(s string) string {
+	clean := true
+	for _, r := range s {
+		if isControl(r) {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if isControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func isControl(r rune) bool {
+	return (r < 0x20 && r != '\n' && r != '\t') || r == 0x7f || (r >= 0x80 && r <= 0x9f)
+}
+
 // Stream sends a chat request and calls onDelta for each piece as it arrives.
 // If the connection ends before [DONE], it returns ErrStreamInterrupted;
 // if ctx is cancelled, it returns ctx's error. Pieces already delivered stay delivered.
@@ -102,6 +167,15 @@ func (c *Client) Stream(ctx context.Context, req ChatRequest, onDelta func(Delta
 	defer stop()
 
 	var usage Usage
+	var calls []*ToolCall // by index, as the pieces arrive
+	done := func() Usage {
+		for _, c := range calls {
+			if c != nil {
+				usage.ToolCalls = append(usage.ToolCalls, *c)
+			}
+		}
+		return usage
+	}
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
@@ -111,7 +185,7 @@ func (c *Client) Stream(ctx context.Context, req ChatRequest, onDelta func(Delta
 		}
 		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "[DONE]" {
-			return usage, nil
+			return done(), nil
 		}
 		var ch chunk
 		if err := json.Unmarshal([]byte(data), &ch); err != nil {
@@ -130,14 +204,34 @@ func (c *Client) Stream(ctx context.Context, req ChatRequest, onDelta func(Delta
 			if choice.FinishReason != "" {
 				usage.FinishReason = choice.FinishReason
 			}
-			d := Delta{Content: choice.Delta.Content, Reasoning: choice.Delta.ReasoningContent}
+			for _, tc := range choice.Delta.ToolCalls {
+				if tc.Index < 0 || tc.Index > 63 {
+					continue
+				}
+				for len(calls) <= tc.Index {
+					calls = append(calls, nil)
+				}
+				c := calls[tc.Index]
+				if c == nil {
+					c = &ToolCall{Type: "function"}
+					calls[tc.Index] = c
+				}
+				if tc.ID != "" {
+					c.ID = tc.ID
+				}
+				if tc.Function.Name != "" {
+					c.Function.Name = tc.Function.Name
+				}
+				c.Function.Arguments += tc.Function.Arguments
+			}
+			d := Delta{Content: CleanText(choice.Delta.Content), Reasoning: CleanText(choice.Delta.ReasoningContent)}
 			if d.Content != "" || d.Reasoning != "" {
 				onDelta(d)
 			}
 		}
 	}
 	if ctx.Err() != nil {
-		return usage, ctx.Err()
+		return done(), ctx.Err()
 	}
 	if err := sc.Err(); err != nil {
 		return usage, fmt.Errorf("%w (%v) — Model Runner stopped mid-reply; try: docker model status", ErrStreamInterrupted, err)

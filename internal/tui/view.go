@@ -113,6 +113,11 @@ func (m *model) layout() {
 		m.diff.vp.SetWidth(w - 2)
 		m.diff.vp.SetHeight(h - 4)
 	}
+	if d := m.doc; d != nil {
+		w, h := m.modalSize()
+		d.vp.SetWidth(w - 2)
+		d.vp.SetHeight(h - 4)
+	}
 }
 
 func (m *model) modalSize() (w, h int) {
@@ -173,6 +178,8 @@ func (m *model) render() string {
 		return overlay(screen, m.formBox(), m.w, m.h)
 	case m.diff != nil:
 		return overlay(screen, m.diffBox(), m.w, m.h)
+	case m.doc != nil:
+		return overlay(screen, m.docBox(), m.w, m.h)
 	case m.help:
 		return overlay(screen, m.helpBox(), m.w, m.h)
 	}
@@ -318,6 +325,7 @@ func (m *model) dashboard(w int) []string {
 		dim("temp   ") + s.Temp,
 		dim("memory ") + mem,
 		dim("think  ") + map[bool]string{true: "always", false: "auto"}[s.ThinkAlways],
+		dim("web    ") + s.Web,
 		"",
 		dim("context ") + ctxFigure(used, s.Window, est),
 		gauge(used, s.Window, w),
@@ -445,6 +453,17 @@ func (m *model) diffBox() string {
 	lines := strings.Split(m.diff.vp.View(), "\n")
 	lines = append(lines, "", accent("apply? ")+dim("y yes · n no · ↑↓ PgUp PgDn scroll · Esc cancel"))
 	return box("/code wants to make this change", lines, w, h, true)
+}
+
+func (m *model) docBox() string {
+	w, h := m.modalSize()
+	lines := strings.Split(m.doc.vp.View(), "\n")
+	if m.doc.formatting && m.doc.w == 0 {
+		lines = []string{dim("formatting…")}
+	}
+	pct := int(m.doc.vp.ScrollPercent() * 100)
+	lines = append(lines, "", dim(fmt.Sprintf("↑↓ PgUp PgDn scroll · Esc closes · %d%%", pct)))
+	return box(m.doc.title, lines, w, h, true)
 }
 
 func (m *model) helpBox() string {

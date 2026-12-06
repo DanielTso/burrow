@@ -19,6 +19,7 @@ import (
 	"burrow/internal/memory"
 	"burrow/internal/store"
 	"burrow/internal/ui"
+	"burrow/internal/web"
 )
 
 // Pickers are the interactive prompts, behind an interface so tests can fake them.
@@ -69,6 +70,16 @@ type App struct {
 	// PullInBackground starts a download the user can chat through (the
 	// TUI's models panel); nil: /browse pulls in the foreground.
 	PullInBackground func(ref string)
+	// Web searches and reads pages for the model; nil when there's no key.
+	Web web.Provider
+	// TurnHook sends a message the way the front end shows replies (the
+	// TUI's own turn); nil: the inline turn. /web uses it.
+	TurnHook func(ctx context.Context, text string)
+
+	turnSources []string        // pages the current reply drew on, shown after it
+	turnURLs    map[string]bool // pages searches returned this turn: read_page may read these without asking
+	webTurn     *webTurn        // set by /web for the turn it starts
+	beforeStep  func()          // the inline turn's: stop the spinner before a tool step
 
 	Sess          *chat.Session
 	Models        []dmr.Model
@@ -177,7 +188,7 @@ func (a *App) settleContext(ctx context.Context, m dmr.Model, eff chat.Effort) c
 // stored one, so the context size is always sent along with the budget.
 func (a *App) configureRequest(model string, window int, caps chat.Caps, eff chat.Effort) dmr.ConfigureRequest {
 	req := dmr.ConfigureRequest{Model: model, ContextSize: window}
-	if caps.Thinking {
+	if chat.UsesBudget(caps) {
 		if b, ok := chat.BudgetFor(eff); ok {
 			req.Llamacpp = &dmr.LlamacppOpts{ReasoningBudget: &b}
 		}

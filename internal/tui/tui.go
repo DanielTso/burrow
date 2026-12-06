@@ -39,6 +39,7 @@ func Run(a *repl.App, start func(context.Context) error, out io.Writer) error {
 	a.Pickers = pickers{p.Send}
 	a.Exec = w.exec
 	a.PullInBackground = func(ref string) { p.Send(bgPullMsg(ref)) }
+	a.TurnHook = w.turn // /web's answer streams like any other
 
 	jobs <- job{kind: jobStart}
 	m.pending = 1

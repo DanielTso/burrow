@@ -48,7 +48,11 @@ func Reflect(ctx context.Context, cl chat.Chatter, model string, transcript []dm
 	budget := (window*50/100-300)*3 - len(reflectPrompt) - len(known) // in characters
 	var lines []string
 	for i := len(transcript) - 1; i >= 0; i-- {
-		l := fmt.Sprintf("%s: %s\n", transcript[i].Role, transcript[i].Content)
+		m := transcript[i]
+		if (m.Role != "user" && m.Role != "assistant") || strings.TrimSpace(m.Content) == "" {
+			continue // tool calls and web results say nothing about the user
+		}
+		l := fmt.Sprintf("%s: %s\n", m.Role, m.Content)
 		if len(l) > budget {
 			if len(lines) == 0 && budget > 0 { // always keep the newest message, cut to fit
 				lines = append(lines, l[:budget])
@@ -68,7 +72,7 @@ func Reflect(ctx context.Context, cl chat.Chatter, model string, transcript []dm
 		Messages:           []dmr.Message{{Role: "user", Content: fmt.Sprintf(reflectPrompt, known, conv.String())}},
 		MaxTokens:          300,
 		Temperature:        &t,
-		ChatTemplateKwargs: map[string]any{"enable_thinking": false},
+		ChatTemplateKwargs: chat.LeastThinking(),
 	}
 	var out strings.Builder
 	if _, err := cl.Stream(ctx, req, func(d dmr.Delta) { out.WriteString(d.Content) }); err != nil {

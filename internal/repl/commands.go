@@ -59,12 +59,14 @@ func Registry() []Command {
 		{"temp", "[0-2|auto]", "set the temperature (auto: effort picks it)", cmdTemp},
 		{"settings", "", "model, effort, temperature, memory and thinking in one place", cmdSettings},
 		{"browse", "[words]", "find models on Docker Hub you can chat with, and download one", cmdBrowse},
+		{"view", "<file>", "show a Markdown (or any text) file, formatted", cmdView},
+		{"web", "<question>|auto|ask|off", "answer from a web search (needs a Tavily key), or set when models may search", cmdWeb},
 	}
 }
 
 // newerCommands were added after their prefixes already ran an older
 // command, so they lose prefix ties: /t stays /think, /se stays /sessions.
-var newerCommands = map[string]bool{"search": true, "temp": true, "settings": true, "browse": true}
+var newerCommands = map[string]bool{"search": true, "temp": true, "settings": true, "browse": true, "view": true, "web": true}
 
 // ResolveCommand is resolveCommand for other front ends (the TUI).
 func ResolveCommand(name string) (cmd Command, ok bool, candidates []Command) {
@@ -264,7 +266,7 @@ func cmdEffort(ctx context.Context, a *App, args string) error {
 		return err
 	}
 	a.Sess.Effort = e
-	if _, ok := chat.BudgetFor(e); ok && a.Sess.Caps.Thinking {
+	if _, ok := chat.BudgetFor(e); ok && chat.UsesBudget(a.Sess.Caps) {
 		applied, err := a.applyEffort(ctx, e)
 		if err != nil {
 			return fmt.Errorf("%w — effort is %s, but the model keeps its old thinking budget", err, e)
@@ -340,8 +342,12 @@ func cmdSettings(ctx context.Context, a *App, _ string) error {
 	if !a.Term.Rich {
 		on := map[bool]string{true: "on", false: "off"}
 		think := map[bool]string{true: "always", false: "auto"}
-		a.printf("model        %s\neffort       %s\ntemperature  %s\nmemory       %s\nthinking     %s\n",
-			cur.Model, cur.Effort, cur.Temp, on[cur.Memory], think[cur.ThinkAlways])
+		web := cur.Web
+		if a.Web == nil {
+			web += " (no key)"
+		}
+		a.printf("model        %s\neffort       %s\ntemperature  %s\nmemory       %s\nthinking     %s\nweb          %s\n",
+			cur.Model, cur.Effort, cur.Temp, on[cur.Memory], think[cur.ThinkAlways], web)
 		return nil
 	}
 	temps := tempPresets
@@ -352,7 +358,7 @@ func cmdSettings(ctx context.Context, a *App, _ string) error {
 	if !slices.ContainsFunc(models, func(m dmr.Model) bool { return m.ID == cur.Model }) {
 		models = append([]dmr.Model{{ID: cur.Model}}, models...)
 	}
-	next, err := a.Pickers.EditSettings(cur, ui.SettingsChoices{Models: models, Notes: a.fitNotes(), EffortLabels: a.effortLabels(), Temps: temps})
+	next, err := a.Pickers.EditSettings(cur, ui.SettingsChoices{Models: models, Notes: a.fitNotes(), EffortLabels: a.effortLabels(), Temps: temps, WebKey: a.Web != nil})
 	if err != nil {
 		return nil // Esc
 	}
@@ -363,7 +369,7 @@ func cmdSettings(ctx context.Context, a *App, _ string) error {
 // equals, so an unchanged value compares equal.
 func (a *App) currentSettings() ui.Settings {
 	s := ui.Settings{Model: a.Sess.Model, Effort: a.Sess.Effort, Temp: "auto",
-		Memory: a.Cfg.Memory.Enabled && !a.Sess.Incognito, ThinkAlways: a.ThinkAlways}
+		Memory: a.Cfg.Memory.Enabled && !a.Sess.Incognito, ThinkAlways: a.ThinkAlways, Web: a.Cfg.Web.Mode}
 	if t := a.Sess.Temp; t != nil {
 		s.Temp = strconv.FormatFloat(*t, 'f', -1, 64)
 		for _, p := range tempPresets {
@@ -377,7 +383,7 @@ func (a *App) currentSettings() ui.Settings {
 
 // applySettings applies each changed field through its command, so their
 // checks and warnings still run, in order: model, effort, temperature,
-// memory, thinking. It stops at the first failure and says what was applied.
+// memory, thinking, web. It stops at the first failure and says what was applied.
 func (a *App) applySettings(ctx context.Context, old, next ui.Settings) error {
 	onOff := map[bool]string{true: "on", false: "off"}
 	think := map[bool]string{true: "always", false: "auto"}
@@ -391,6 +397,7 @@ func (a *App) applySettings(ctx context.Context, old, next ui.Settings) error {
 		{"temperature", next.Temp != old.Temp, func() error { return cmdTemp(ctx, a, next.Temp) }},
 		{"memory", next.Memory != old.Memory, func() error { return cmdMemory(ctx, a, onOff[next.Memory]) }},
 		{"thinking", next.ThinkAlways != old.ThinkAlways, func() error { return cmdThink(ctx, a, think[next.ThinkAlways]) }},
+		{"web", next.Web != old.Web, func() error { return cmdWeb(ctx, a, next.Web) }},
 	}
 	var applied []string
 	for _, s := range steps {

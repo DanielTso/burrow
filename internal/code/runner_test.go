@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -152,7 +153,7 @@ func TestRunNoBlocksRetriesOnce(t *testing.T) {
 	res, err := g.r.Run(context.Background(), "return 2", []string{"f.go"})
 	require(t, err == nil && res.Applied && res.Requests == 2, res, err)
 	rq := g.fc.requests()
-	require(t, len(rq[1]) == 4 && rq[1][0] == rq[0][0] && rq[1][1] == rq[0][1], rq[1])
+	require(t, len(rq[1]) == 4 && reflect.DeepEqual(rq[1][:2], rq[0][:2]), rq[1])
 	require(t, rq[1][2].Role == "assistant" && rq[1][3].Content == NoBlocksMessage, rq[1])
 }
 

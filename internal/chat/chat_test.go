@@ -255,3 +255,33 @@ func TestDescribeShowsTheExactTemp(t *testing.T) {
 	v, _ = ParseTemp("1.0")
 	require(t, strings.HasSuffix(Describe(Med, Caps{}, v), "temp 1 (set)"), Describe(Med, Caps{}, v))
 }
+
+// gpt-oss takes its reasoning level with each message and ignores
+// enable_thinking, so effort maps to reasoning_effort (measured on
+// ai/gpt-oss 2026-12-06: low 128, medium 344, high 757 characters of
+// reasoning; enable_thinking=false still reasoned).
+func TestGptOssThinksInLevels(t *testing.T) {
+	for _, id := range []string{"ai/gpt-oss", "docker.io/ai/gpt-oss:latest", "ai/gpt-oss-safeguard"} {
+		c := CapsFor(dmr.Model{ID: id}, nil, 8192)
+		require(t, c.Thinking && c.ReasonLevels && c.Tools, id, c)
+		require(t, !UsesBudget(c), id, "gpt-oss must not reload for a budget")
+	}
+	require(t, UsesBudget(CapsFor(dmr.Model{ID: "ai/qwen3:4b"}, nil, 8192)), "qwen3 keeps its budget")
+
+	c := CapsFor(dmr.Model{ID: "ai/gpt-oss"}, nil, 8192)
+	for e, want := range map[Effort]string{Off: "low", Low: "low", Med: "medium", High: "high"} {
+		var req dmr.ChatRequest
+		ApplyEffort(&req, e, c)
+		require(t, req.ChatTemplateKwargs["reasoning_effort"] == want, e, req.ChatTemplateKwargs)
+		_, has := req.ChatTemplateKwargs["enable_thinking"]
+		require(t, !has && req.MaxTokens == 0 && req.Temperature == nil, e, req)
+	}
+	require(t, ReplyLimit(Med, c) == 0, "effort caps a thinking model's reply")
+	require(t, Describe(Med, c, nil) == "thinking medium", Describe(Med, c, nil))
+	require(t, Describe(Off, c, nil) == "thinking low (gpt-oss can't turn it off)", Describe(Off, c, nil))
+
+	ov := map[string]config.ModelOverride{"ai/gpt-oss": {Thinking: bp(false)}}
+	var req dmr.ChatRequest
+	ApplyEffort(&req, Med, CapsFor(dmr.Model{ID: "ai/gpt-oss"}, ov, 8192))
+	require(t, req.ChatTemplateKwargs == nil && req.MaxTokens > 0, "thinking = false override ignored", req)
+}
