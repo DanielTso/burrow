@@ -257,7 +257,7 @@ func cmdEffort(ctx context.Context, a *App, args string) error {
 	var e chat.Effort
 	var err error
 	if args == "" {
-		e, err = a.Pickers.PickEffort(a.Sess.Effort)
+		e, err = a.Pickers.PickEffort("Effort for "+ui.ShortModel(a.Sess.Model), a.Sess.Effort, a.effortLabels())
 	} else {
 		e, err = chat.ParseEffort(args)
 	}

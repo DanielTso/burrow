@@ -24,7 +24,7 @@ import (
 type Pickers interface {
 	// PickModel shows the models; notes maps a model id to a short remark for its row.
 	PickModel(models []dmr.Model, current string, notes map[string]string) (string, error)
-	PickEffort(current chat.Effort) (chat.Effort, error)
+	PickEffort(title string, current chat.Effort, labels map[chat.Effort]string) (chat.Effort, error)
 	PickIndex(title string, items []string) (int, error)
 	Confirm(prompt string) (bool, error)
 	EditLine(title, initial string) (string, error)
@@ -36,10 +36,12 @@ type TermPickers struct{}
 func (TermPickers) PickModel(m []dmr.Model, c string, notes map[string]string) (string, error) {
 	return ui.PickModel(m, c, notes)
 }
-func (TermPickers) PickEffort(c chat.Effort) (chat.Effort, error) { return ui.PickEffort(c) }
-func (TermPickers) PickIndex(t string, i []string) (int, error)   { return ui.PickIndex(t, i) }
-func (TermPickers) Confirm(p string) (bool, error)                { return ui.Confirm(p) }
-func (TermPickers) EditLine(t, s string) (string, error)          { return ui.EditLine(t, s) }
+func (TermPickers) PickEffort(title string, c chat.Effort, labels map[chat.Effort]string) (chat.Effort, error) {
+	return ui.PickEffort(title, c, labels)
+}
+func (TermPickers) PickIndex(t string, i []string) (int, error) { return ui.PickIndex(t, i) }
+func (TermPickers) Confirm(p string) (bool, error)              { return ui.Confirm(p) }
+func (TermPickers) EditLine(t, s string) (string, error)        { return ui.EditLine(t, s) }
 
 // App is everything a running burrow needs.
 type App struct {
@@ -260,6 +262,15 @@ func (a *App) displayCwd() string {
 		cwd = "~" + cwd[len(home):]
 	}
 	return cwd
+}
+
+// effortLabels says what each effort level does on the current model.
+func (a *App) effortLabels() map[chat.Effort]string {
+	l := map[chat.Effort]string{}
+	for _, e := range []chat.Effort{chat.Off, chat.Low, chat.Med, chat.High} {
+		l[e] = chat.Describe(e, a.Sess.Caps, nil)
+	}
+	return l
 }
 
 func (a *App) status() string {

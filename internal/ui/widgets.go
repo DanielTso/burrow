@@ -74,7 +74,8 @@ func OSC52(w io.Writer, text string) {
 	fmt.Fprintf(w, "\x1b]52;c;%s\a", base64.StdEncoding.EncodeToString([]byte(text)))
 }
 
-func shortModel(m string) string {
+// ShortModel drops the namespace: ai/smollm2 → smollm2.
+func ShortModel(m string) string {
 	if i := strings.LastIndex(m, "/"); i >= 0 {
 		return m[i+1:]
 	}
@@ -88,9 +89,9 @@ func StatusBar(t Term, model, effortDesc string, memoryOn bool, cwd string) stri
 		mem = "memory on"
 	}
 	if !t.Rich {
-		return strings.Join([]string{shortModel(model), effortDesc, mem, cwd}, " · ")
+		return strings.Join([]string{ShortModel(model), effortDesc, mem, cwd}, " · ")
 	}
-	return t.Accent(shortModel(model)) + t.Dim(" · "+effortDesc+" · "+mem+" · "+cwd)
+	return t.Accent(ShortModel(model)) + t.Dim(" · "+effortDesc+" · "+mem+" · "+cwd)
 }
 
 // IDWidth is the width of the longest model id, so model lists line up.
@@ -121,15 +122,19 @@ func PickModel(models []dmr.Model, current string, notes map[string]string) (str
 	return choice, err
 }
 
-// PickEffort shows the four effort levels.
-func PickEffort(current chat.Effort) (chat.Effort, error) {
+// PickEffort shows the four effort levels, each with what it does.
+func PickEffort(title string, current chat.Effort, labels map[chat.Effort]string) (chat.Effort, error) {
 	choice := current
+	err := huh.NewForm(huh.NewGroup(effortSelect(title, labels, &choice))).Run()
+	return choice, err
+}
+
+func effortSelect(title string, labels map[chat.Effort]string, choice *chat.Effort) *huh.Select[chat.Effort] {
 	var opts []huh.Option[chat.Effort]
 	for _, e := range []chat.Effort{chat.Off, chat.Low, chat.Med, chat.High} {
-		opts = append(opts, huh.NewOption(string(e), e).Selected(e == current))
+		opts = append(opts, huh.NewOption(fmt.Sprintf("%-4s  %s", e, labels[e]), e).Selected(e == *choice))
 	}
-	err := huh.NewForm(huh.NewGroup(huh.NewSelect[chat.Effort]().Title("Effort").Options(opts...).Value(&choice))).Run()
-	return choice, err
+	return huh.NewSelect[chat.Effort]().Title(title).Options(opts...).Value(choice)
 }
 
 // PickIndex shows items and returns the chosen index.

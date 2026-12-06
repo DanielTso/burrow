@@ -69,6 +69,10 @@ type fakePickers struct {
 	asked   []string
 	model   string            // PickModel's answer; empty: no picker
 	notes   map[string]string // what PickModel was last given
+
+	effort       chat.Effort // PickEffort's answer; empty: no picker
+	effortTitle  string      // what PickEffort was last given
+	effortLabels map[chat.Effort]string
 }
 
 func (p *fakePickers) PickModel(_ []dmr.Model, _ string, notes map[string]string) (string, error) {
@@ -78,8 +82,12 @@ func (p *fakePickers) PickModel(_ []dmr.Model, _ string, notes map[string]string
 	}
 	return p.model, nil
 }
-func (p *fakePickers) PickEffort(chat.Effort) (chat.Effort, error) {
-	return "", errors.New("no picker")
+func (p *fakePickers) PickEffort(title string, _ chat.Effort, labels map[chat.Effort]string) (chat.Effort, error) {
+	p.effortTitle, p.effortLabels = title, labels
+	if p.effort == "" {
+		return "", errors.New("no picker")
+	}
+	return p.effort, nil
 }
 func (p *fakePickers) PickIndex(title string, items []string) (int, error) {
 	p.asked = append(p.asked, title)
@@ -524,4 +532,20 @@ func TestMemoryOnOff(t *testing.T) {
 	require(t, err != nil && strings.Contains(err.Error(), "usage: /memory [on|off]"), err)
 	got, _ := completer{a: a}.Do([]rune("/memory o"), 9)
 	require(t, len(got) == 2, got)
+}
+
+// The picker says what each level does on this model.
+func TestEffortPickerLabels(t *testing.T) {
+	a, _, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	p := a.Pickers.(*fakePickers)
+	p.effort = chat.High
+	_, _, err := Dispatch(context.Background(), a, "/effort")
+	require(t, err == nil && a.Sess.Effort == chat.High, err)
+	require(t, p.effortTitle == "Effort for smollm2", p.effortTitle)
+	require(t, p.effortLabels[chat.High] == "≈4096 tokens · temp 0.8", p.effortLabels)
+
+	a, _, _ = newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/qwen3:4b")
+	p = a.Pickers.(*fakePickers)
+	Dispatch(context.Background(), a, "/effort")
+	require(t, p.effortLabels[chat.Med] == "thinking · budget 2048", p.effortLabels)
 }
