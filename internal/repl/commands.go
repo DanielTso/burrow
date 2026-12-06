@@ -16,6 +16,7 @@ import (
 	"burrow/internal/export"
 	"burrow/internal/hw"
 	"burrow/internal/memory"
+	"burrow/internal/store"
 	"burrow/internal/ui"
 )
 
@@ -51,7 +52,7 @@ func Registry() []Command {
 		{"incognito", "", "new chat that isn't saved and doesn't use memory", cmdIncognito},
 		{"help", "", "list commands", cmdHelp},
 		{"exit", "", "quit (Ctrl-D also works)", func(context.Context, *App, string) error { return errQuit }},
-		{"search", "<words>", "find words in past chats", notYet},
+		{"search", "<words>", "find words in past chats", cmdSearch},
 		{"temp", "[0-2|auto]", "set the temperature (auto: effort picks it)", notYet},
 		{"settings", "", "model, effort, temperature, memory and thinking in one place", notYet},
 	}
@@ -306,6 +307,38 @@ func cmdSessions(_ context.Context, a *App, _ string) error {
 		a.printf("%s  %s  %-40s %s\n", a.Term.Accent(s.ID), s.Updated.Format("2006-01-02 15:04"), s.Title, a.Term.Dim(fmt.Sprintf("%d msgs · %s", s.Count, s.Model)))
 	}
 	return nil
+}
+
+func cmdSearch(ctx context.Context, a *App, args string) error {
+	words := strings.Fields(args)
+	if len(words) == 0 {
+		return errors.New("usage: /search <words>")
+	}
+	hits, err := a.Store.Search(words, 10)
+	if err != nil {
+		return err
+	}
+	if len(hits) == 0 {
+		a.dimln("no saved chat mentions that")
+		return nil
+	}
+	snip := func(h store.Hit) string { return ui.Highlight(a.Term, strings.Join(strings.Fields(h.Snippet), " ")) }
+	if !a.Term.Rich {
+		for _, h := range hits {
+			a.printf("%s  %s  %s\n    %s\n", h.Session.ID, h.Session.Updated.Format("2006-01-02"), h.Session.Title, snip(h))
+		}
+		a.dimln("/resume <id> opens one")
+		return nil
+	}
+	rows := make([]string, len(hits))
+	for i, h := range hits {
+		rows[i] = h.Session.Updated.Format("2006-01-02") + "  " + h.Session.Title + "  " + snip(h)
+	}
+	i, err := a.Pickers.PickIndex("Open which chat?", rows)
+	if err != nil {
+		return nil // Esc
+	}
+	return cmdResume(ctx, a, hits[i].Session.ID)
 }
 
 func cmdResume(ctx context.Context, a *App, args string) error {

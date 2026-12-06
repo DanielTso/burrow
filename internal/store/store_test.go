@@ -97,7 +97,7 @@ func TestMigrationKeepsOldData(t *testing.T) {
 	require(t, err == nil, err)
 	defer s.Close()
 	var v int
-	require(t, s.db.QueryRow("PRAGMA user_version").Scan(&v) == nil && v == 2, v)
+	require(t, s.db.QueryRow("PRAGMA user_version").Scan(&v) == nil && v == len(migrations), v)
 	ms, err := s.Messages(id)
 	require(t, err == nil && len(ms) == 1 && ms[0].Content == "kept", ms, err)
 }

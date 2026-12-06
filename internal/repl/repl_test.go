@@ -396,3 +396,40 @@ func TestResolveCommandOlderWinsTies(t *testing.T) {
 	_, ok, cands = resolveCommand("zzz")
 	require(t, !ok && len(cands) == 0)
 }
+
+func TestSearchCommandListsHits(t *testing.T) { // not Rich: prints, no picker
+	a, out, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	a.Sess.Send(context.Background(), "tell me about vulkan", func(dmr.Delta) {})
+	_, _, err := Dispatch(context.Background(), a, "/search vulkan")
+	require(t, err == nil && strings.Contains(out.String(), a.Sess.ID) && strings.Contains(out.String(), "[vulkan]"), err, out.String())
+	require(t, strings.Contains(out.String(), "/resume <id> opens one"), out.String())
+	require(t, len(a.Pickers.(*fakePickers).asked) == 0, "no picker without a rich terminal")
+}
+
+func TestSearchCommandOpensThePickedChat(t *testing.T) {
+	a, _, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	a.Term.Rich = true
+	a.Sess.Send(context.Background(), "tell me about vulkan", func(dmr.Delta) {})
+	id := a.Sess.ID
+	Dispatch(context.Background(), a, "/new")
+	a.Pickers.(*fakePickers).index = []int{0}
+	_, _, err := Dispatch(context.Background(), a, "/search vulkan")
+	require(t, err == nil && a.Sess.ID == id, err, a.Sess.ID, id)
+}
+
+func TestSearchCommandNoHitsAndEsc(t *testing.T) {
+	a, out, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	a.Sess.Send(context.Background(), "tell me about vulkan", func(dmr.Delta) {})
+	_, _, err := Dispatch(context.Background(), a, "/search pizza")
+	require(t, err == nil && strings.Contains(out.String(), "no saved chat mentions that"), err, out.String())
+	a.Term.Rich = true
+	id := a.Sess.ID
+	_, _, err = Dispatch(context.Background(), a, "/search vulkan") // fake picker answers nothing: Esc
+	require(t, err == nil && a.Sess.ID == id, err)
+}
+
+func TestSearchCommandNeedsWords(t *testing.T) {
+	a, _, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	_, _, err := Dispatch(context.Background(), a, "/search")
+	require(t, err != nil && strings.Contains(err.Error(), "usage: /search"), err)
+}

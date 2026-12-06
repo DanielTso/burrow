@@ -53,6 +53,15 @@ var migrations = []string{
 		path TEXT NOT NULL, before TEXT NOT NULL, after_sha TEXT NOT NULL);
 	CREATE TABLE check_approvals (
 		dir TEXT NOT NULL, argv TEXT NOT NULL, approved INTEGER NOT NULL, PRIMARY KEY(dir, argv));`,
+	`CREATE VIRTUAL TABLE messages_fts USING fts5(content, content='messages', content_rowid='id', tokenize='porter unicode61');
+	CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages BEGIN
+		INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content); END;
+	CREATE TRIGGER messages_fts_ad AFTER DELETE ON messages BEGIN
+		INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.id, old.content); END;
+	CREATE TRIGGER messages_fts_au AFTER UPDATE ON messages BEGIN
+		INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.id, old.content);
+		INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content); END;
+	INSERT INTO messages_fts(messages_fts) VALUES ('rebuild');`,
 }
 
 // Open creates the file (and a 0700 parent dir) if needed and migrates it.

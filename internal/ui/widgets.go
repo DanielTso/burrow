@@ -12,6 +12,7 @@ import (
 
 	"burrow/internal/chat"
 	"burrow/internal/dmr"
+	"burrow/internal/store"
 )
 
 var spinFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
@@ -154,4 +155,24 @@ func EditLine(title, initial string) (string, error) {
 	v := initial
 	err := huh.NewForm(huh.NewGroup(huh.NewInput().Title(title).Value(&v))).Run()
 	return v, err
+}
+
+// Highlight draws a search snippet with its matched words standing out:
+// accent-colored in a rich terminal, [bracketed] otherwise.
+func Highlight(t Term, snippet string) string {
+	var b strings.Builder
+	for {
+		pre, rest, ok := strings.Cut(snippet, store.HitStart)
+		b.WriteString(pre)
+		if !ok {
+			return b.String()
+		}
+		word, after, _ := strings.Cut(rest, store.HitEnd)
+		if t.Rich {
+			b.WriteString(t.Accent(word))
+		} else {
+			b.WriteString("[" + word + "]")
+		}
+		snippet = after
+	}
 }

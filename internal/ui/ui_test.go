@@ -174,3 +174,15 @@ func TestWarnIsErrWithoutTheCross(t *testing.T) {
 	require(t, plain.Warn("too big") == "too big" && plain.Err("x") == "✗ x", plain.Warn("too big"))
 	require(t, strings.Contains(rich.Warn("too big"), "too big") && !strings.Contains(rich.Warn("too big"), "✗"), rich.Warn("too big"))
 }
+
+// Matched words stand out: brackets in plain mode, so they survive pipes
+// and screen readers, and never leak the raw marker bytes.
+func TestHighlightPlain(t *testing.T) {
+	got := Highlight(Term{}, "the \x02Vulkan\x03 driver \x02crashed\x03")
+	require(t, got == "the [Vulkan] driver [crashed]", got)
+}
+
+func TestHighlightRich(t *testing.T) {
+	got := Highlight(Term{Rich: true}, "a \x02b\x03 c")
+	require(t, strings.Contains(got, "b") && !strings.ContainsAny(got, "\x02\x03") && !strings.Contains(got, "[b]"), got)
+}
