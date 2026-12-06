@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -55,11 +57,9 @@ func Registry() []Command {
 		{"exit", "", "quit (Ctrl-D also works)", func(context.Context, *App, string) error { return errQuit }},
 		{"search", "<words>", "find words in past chats", cmdSearch},
 		{"temp", "[0-2|auto]", "set the temperature (auto: effort picks it)", cmdTemp},
-		{"settings", "", "model, effort, temperature, memory and thinking in one place", notYet},
+		{"settings", "", "model, effort, temperature, memory and thinking in one place", cmdSettings},
 	}
 }
-
-func notYet(context.Context, *App, string) error { return errors.New("not yet") }
 
 // newerCommands were added after their prefixes already ran an older
 // command, so they lose prefix ties: /t stays /think, /se stays /sessions.
@@ -333,6 +333,72 @@ func cmdTemp(_ context.Context, a *App, args string) error {
 	}
 	a.Sess.Temp = t
 	a.okln(chat.Describe(a.Sess.Effort, a.Sess.Caps, t))
+	return nil
+}
+
+func cmdSettings(ctx context.Context, a *App, _ string) error {
+	cur := a.currentSettings()
+	if !a.Term.Rich {
+		on := map[bool]string{true: "on", false: "off"}
+		think := map[bool]string{true: "always", false: "auto"}
+		a.printf("model        %s\neffort       %s\ntemperature  %s\nmemory       %s\nthinking     %s\n",
+			cur.Model, cur.Effort, cur.Temp, on[cur.Memory], think[cur.ThinkAlways])
+		return nil
+	}
+	temps := tempPresets
+	if !slices.Contains(temps, cur.Temp) {
+		temps = append(slices.Clone(temps), cur.Temp)
+	}
+	next, err := a.Pickers.EditSettings(cur, ui.SettingsChoices{Models: a.Models, Notes: a.fitNotes(), EffortLabels: a.effortLabels(), Temps: temps})
+	if err != nil {
+		return nil // Esc
+	}
+	return a.applySettings(ctx, cur, next)
+}
+
+// currentSettings reads what /settings shows. Temp names the preset it
+// equals, so an unchanged value compares equal.
+func (a *App) currentSettings() ui.Settings {
+	s := ui.Settings{Model: a.Sess.Model, Effort: a.Sess.Effort, Temp: "auto",
+		Memory: a.Cfg.Memory.Enabled && !a.Sess.Incognito, ThinkAlways: a.ThinkAlways}
+	if t := a.Sess.Temp; t != nil {
+		s.Temp = strconv.FormatFloat(*t, 'f', -1, 64)
+		for _, p := range tempPresets {
+			if v, err := chat.ParseTemp(p); err == nil && v != nil && *v == *t {
+				s.Temp = p
+			}
+		}
+	}
+	return s
+}
+
+// applySettings applies each changed field through its command, so their
+// checks and warnings still run, in order: model, effort, temperature,
+// memory, thinking. It stops at the first failure and says what was applied.
+func (a *App) applySettings(ctx context.Context, old, next ui.Settings) error {
+	onOff := map[bool]string{true: "on", false: "off"}
+	think := map[bool]string{true: "always", false: "auto"}
+	steps := []struct {
+		name    string
+		changed bool
+		run     func() error
+	}{
+		{"model", next.Model != old.Model, func() error { return cmdModel(ctx, a, next.Model) }},
+		{"effort", next.Effort != old.Effort, func() error { return cmdEffort(ctx, a, string(next.Effort)) }},
+		{"temperature", next.Temp != old.Temp, func() error { return cmdTemp(ctx, a, next.Temp) }},
+		{"memory", next.Memory != old.Memory, func() error { return cmdMemory(ctx, a, onOff[next.Memory]) }},
+		{"thinking", next.ThinkAlways != old.ThinkAlways, func() error { return cmdThink(ctx, a, think[next.ThinkAlways]) }},
+	}
+	var applied []string
+	for _, s := range steps {
+		if !s.changed {
+			continue
+		}
+		if err := s.run(); err != nil {
+			return fmt.Errorf("%w (applied: %s)", err, cmp.Or(strings.Join(applied, ", "), "nothing"))
+		}
+		applied = append(applied, s.name)
+	}
 	return nil
 }
 

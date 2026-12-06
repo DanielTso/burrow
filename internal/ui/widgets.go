@@ -109,6 +109,11 @@ func IDWidth(models []dmr.Model) int {
 // a remark to a row, like "· too big".
 func PickModel(models []dmr.Model, current string, notes map[string]string) (string, error) {
 	choice := current
+	err := huh.NewForm(huh.NewGroup(huh.NewSelect[string]().Title("Pick a model").Options(modelOptions(models, current, notes)...).Value(&choice))).Run()
+	return choice, err
+}
+
+func modelOptions(models []dmr.Model, current string, notes map[string]string) []huh.Option[string] {
 	opts := make([]huh.Option[string], 0, len(models))
 	w := IDWidth(models)
 	for _, m := range models {
@@ -118,8 +123,43 @@ func PickModel(models []dmr.Model, current string, notes map[string]string) (str
 		}
 		opts = append(opts, huh.NewOption(label, m.ID).Selected(m.ID == current))
 	}
-	err := huh.NewForm(huh.NewGroup(huh.NewSelect[string]().Title("Pick a model").Options(opts...).Value(&choice))).Run()
-	return choice, err
+	return opts
+}
+
+// Settings are the values /settings edits. Temp is "auto" or a number.
+type Settings struct {
+	Model               string
+	Effort              chat.Effort
+	Temp                string
+	Memory, ThinkAlways bool
+}
+
+// SettingsChoices are what each /settings field offers.
+type SettingsChoices struct {
+	Models       []dmr.Model
+	Notes        map[string]string // fit remarks by model id
+	EffortLabels map[chat.Effort]string
+	Temps        []string
+}
+
+// EditSettings is one form over every setting. Esc returns an error.
+func EditSettings(cur Settings, ch SettingsChoices) (Settings, error) {
+	s := cur
+	temps := make([]huh.Option[string], len(ch.Temps))
+	for i, t := range ch.Temps {
+		temps[i] = huh.NewOption(t, t).Selected(t == s.Temp)
+	}
+	onOff := func(on, off string, v bool) []huh.Option[bool] {
+		return []huh.Option[bool]{huh.NewOption(on, true).Selected(v), huh.NewOption(off, false).Selected(!v)}
+	}
+	err := huh.NewForm(huh.NewGroup(
+		huh.NewSelect[string]().Title("Model").Options(modelOptions(ch.Models, s.Model, ch.Notes)...).Value(&s.Model),
+		effortSelect("Effort (for "+ShortModel(cur.Model)+")", ch.EffortLabels, &s.Effort),
+		huh.NewSelect[string]().Title("Temperature (auto: effort picks it)").Options(temps...).Value(&s.Temp),
+		huh.NewSelect[bool]().Title("Memory").Options(onOff("on", "off", s.Memory)...).Value(&s.Memory),
+		huh.NewSelect[bool]().Title("Thinking").Options(onOff("always: stream it", "auto: a summary line", s.ThinkAlways)...).Value(&s.ThinkAlways),
+	)).Run()
+	return s, err
 }
 
 // PickEffort shows the four effort levels, each with what it does.

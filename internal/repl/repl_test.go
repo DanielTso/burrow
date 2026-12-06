@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -73,6 +74,17 @@ type fakePickers struct {
 	effort       chat.Effort // PickEffort's answer; empty: no picker
 	effortTitle  string      // what PickEffort was last given
 	effortLabels map[chat.Effort]string
+
+	settings func(ui.Settings) ui.Settings // EditSettings' answer; nil: no picker
+	choices  ui.SettingsChoices            // what EditSettings was last given
+}
+
+func (p *fakePickers) EditSettings(cur ui.Settings, ch ui.SettingsChoices) (ui.Settings, error) {
+	p.choices = ch
+	if p.settings == nil {
+		return cur, errors.New("no picker")
+	}
+	return p.settings(cur), nil
 }
 
 func (p *fakePickers) PickModel(_ []dmr.Model, _ string, notes map[string]string) (string, error) {
@@ -548,4 +560,57 @@ func TestEffortPickerLabels(t *testing.T) {
 	p = a.Pickers.(*fakePickers)
 	Dispatch(context.Background(), a, "/effort")
 	require(t, p.effortLabels[chat.Med] == "thinking · budget 2048", p.effortLabels)
+}
+
+func TestSettingsAppliesOnlyWhatChanged(t *testing.T) {
+	a, out, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	a.Term.Rich = true
+	p := a.Pickers.(*fakePickers)
+	p.settings = func(s ui.Settings) ui.Settings {
+		s.Effort, s.Temp, s.ThinkAlways = chat.High, "0.2", true
+		return s
+	}
+	_, _, err := Dispatch(context.Background(), a, "/settings")
+	require(t, err == nil, err)
+	require(t, a.Sess.Effort == chat.High && a.Sess.Temp != nil && *a.Sess.Temp == 0.2 && a.ThinkAlways && a.Sess.Model == "ai/smollm2", a.Sess.Effort, a.Sess.Temp)
+	require(t, !strings.Contains(out.String(), "switched to"), "the model didn't change, so it isn't re-applied", out.String())
+	require(t, p.choices.EffortLabels[chat.High] == "≈4096 tokens · temp 0.8" && len(p.choices.Models) == 3 && p.choices.Temps[0] == "auto", p.choices)
+}
+
+func TestSettingsStopsAtTheFirstFailure(t *testing.T) {
+	a, _, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	a.Term.Rich = true
+	a.Pickers.(*fakePickers).settings = func(s ui.Settings) ui.Settings {
+		s.Model, s.Effort = "ai/nope", chat.High
+		return s
+	}
+	_, _, err := Dispatch(context.Background(), a, "/settings")
+	require(t, err != nil && strings.Contains(err.Error(), "(applied: nothing)") && a.Sess.Effort != chat.High, err)
+
+	a.Pickers.(*fakePickers).settings = func(s ui.Settings) ui.Settings {
+		s.Effort, s.Memory = chat.High, true
+		return s
+	}
+	Dispatch(context.Background(), a, "/incognito")
+	_, _, err = Dispatch(context.Background(), a, "/settings")
+	require(t, err != nil && strings.Contains(err.Error(), "(applied: effort)") && a.Sess.Effort == chat.High, err)
+}
+
+// A temperature set by hand that isn't a preset is still offered, and kept.
+func TestSettingsKeepsAnOddTemp(t *testing.T) {
+	a, _, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	a.Term.Rich = true
+	Dispatch(context.Background(), a, "/temp 0.35")
+	p := a.Pickers.(*fakePickers)
+	p.settings = func(s ui.Settings) ui.Settings { return s }
+	_, _, err := Dispatch(context.Background(), a, "/settings")
+	require(t, err == nil && *a.Sess.Temp == 0.35 && slices.Contains(p.choices.Temps, "0.35"), err, p.choices.Temps)
+}
+
+func TestSettingsWithoutATerminalPrintsThem(t *testing.T) {
+	a, out, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	_, _, err := Dispatch(context.Background(), a, "/settings")
+	for _, want := range []string{"model", "ai/smollm2", "effort", "med", "temperature", "auto", "memory", "thinking"} {
+		require(t, err == nil && strings.Contains(out.String(), want), want, err, out.String())
+	}
 }

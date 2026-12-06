@@ -25,6 +25,7 @@ type Pickers interface {
 	// PickModel shows the models; notes maps a model id to a short remark for its row.
 	PickModel(models []dmr.Model, current string, notes map[string]string) (string, error)
 	PickEffort(title string, current chat.Effort, labels map[chat.Effort]string) (chat.Effort, error)
+	EditSettings(cur ui.Settings, ch ui.SettingsChoices) (ui.Settings, error)
 	PickIndex(title string, items []string) (int, error)
 	Confirm(prompt string) (bool, error)
 	EditLine(title, initial string) (string, error)
@@ -38,6 +39,9 @@ func (TermPickers) PickModel(m []dmr.Model, c string, notes map[string]string) (
 }
 func (TermPickers) PickEffort(title string, c chat.Effort, labels map[chat.Effort]string) (chat.Effort, error) {
 	return ui.PickEffort(title, c, labels)
+}
+func (TermPickers) EditSettings(cur ui.Settings, ch ui.SettingsChoices) (ui.Settings, error) {
+	return ui.EditSettings(cur, ch)
 }
 func (TermPickers) PickIndex(t string, i []string) (int, error) { return ui.PickIndex(t, i) }
 func (TermPickers) Confirm(p string) (bool, error)              { return ui.Confirm(p) }
