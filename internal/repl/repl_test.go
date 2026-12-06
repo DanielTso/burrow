@@ -383,3 +383,16 @@ func TestCutOffHint(t *testing.T) {
 	require(t, !strings.Contains(cutOffHint(chat.High, chat.Caps{}), "/effort"), "already high")
 	require(t, !strings.Contains(cutOffHint(chat.Low, chat.Caps{Thinking: true}), "/effort"), "effort doesn't cap thinking models")
 }
+
+// Prefixes that ran a command before /search, /temp and /settings existed
+// keep running it (spec: "Prefixes that work today").
+func TestResolveCommandOlderWinsTies(t *testing.T) {
+	for in, want := range map[string]string{"t": "think", "se": "sessions", "sea": "search", "te": "temp", "set": "settings", "model": "model"} {
+		c, ok, _ := resolveCommand(in)
+		require(t, ok && c.Name == want, in, c.Name)
+	}
+	_, ok, cands := resolveCommand("mod")
+	require(t, !ok && len(cands) == 2, "two older commands still tie", cands)
+	_, ok, cands = resolveCommand("zzz")
+	require(t, !ok && len(cands) == 0)
+}

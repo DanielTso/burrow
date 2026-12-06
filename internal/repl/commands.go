@@ -51,10 +51,47 @@ func Registry() []Command {
 		{"incognito", "", "new chat that isn't saved and doesn't use memory", cmdIncognito},
 		{"help", "", "list commands", cmdHelp},
 		{"exit", "", "quit (Ctrl-D also works)", func(context.Context, *App, string) error { return errQuit }},
+		{"search", "<words>", "find words in past chats", notYet},
+		{"temp", "[0-2|auto]", "set the temperature (auto: effort picks it)", notYet},
+		{"settings", "", "model, effort, temperature, memory and thinking in one place", notYet},
 	}
 }
 
-// Dispatch runs a slash command. Unique prefixes work; an exact name always wins.
+func notYet(context.Context, *App, string) error { return errors.New("not yet") }
+
+// newerCommands were added after their prefixes already ran an older
+// command, so they lose prefix ties: /t stays /think, /se stays /sessions.
+var newerCommands = map[string]bool{"search": true, "temp": true, "settings": true}
+
+// resolveCommand picks the command a typed name runs. An exact name wins,
+// then a unique prefix, then the one older command among several matches.
+// candidates lists the matches when the name is ambiguous.
+func resolveCommand(name string) (cmd Command, ok bool, candidates []Command) {
+	if name == "" {
+		return Command{}, false, nil
+	}
+	var older []Command
+	for _, c := range Registry() {
+		if c.Name == name {
+			return c, true, nil
+		}
+		if strings.HasPrefix(c.Name, name) {
+			candidates = append(candidates, c)
+			if !newerCommands[c.Name] {
+				older = append(older, c)
+			}
+		}
+	}
+	switch {
+	case len(candidates) == 1:
+		return candidates[0], true, nil
+	case len(candidates) > 1 && len(older) == 1:
+		return older[0], true, nil
+	}
+	return Command{}, false, candidates
+}
+
+// Dispatch runs a slash command, chosen by resolveCommand.
 func Dispatch(ctx context.Context, a *App, line string) (handled, quit bool, err error) {
 	line = strings.TrimSpace(line)
 	if !strings.HasPrefix(line, "/") {
@@ -62,27 +99,18 @@ func Dispatch(ctx context.Context, a *App, line string) (handled, quit bool, err
 	}
 	name, args, _ := strings.Cut(line[1:], " ")
 	args = strings.TrimSpace(args)
-	var matches []Command
-	for _, c := range Registry() {
-		if c.Name == name {
-			matches = []Command{c}
-			break
-		}
-		if strings.HasPrefix(c.Name, name) {
-			matches = append(matches, c)
-		}
-	}
+	cmd, ok, cands := resolveCommand(name)
 	switch {
-	case name == "" || len(matches) == 0:
+	case !ok && len(cands) == 0:
 		return true, false, fmt.Errorf("unknown command /%s — try /help", name)
-	case len(matches) > 1:
+	case !ok:
 		var names []string
-		for _, m := range matches {
+		for _, m := range cands {
 			names = append(names, "/"+m.Name)
 		}
 		return true, false, fmt.Errorf("ambiguous command /%s: %s", name, strings.Join(names, ", "))
 	}
-	err = matches[0].Run(ctx, a, args)
+	err = cmd.Run(ctx, a, args)
 	if errors.Is(err, errQuit) {
 		return true, true, nil
 	}
