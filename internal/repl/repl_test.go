@@ -433,3 +433,35 @@ func TestSearchCommandNeedsWords(t *testing.T) {
 	_, _, err := Dispatch(context.Background(), a, "/search")
 	require(t, err != nil && strings.Contains(err.Error(), "usage: /search"), err)
 }
+
+func commandIndex(name string) int {
+	for i, c := range Registry() {
+		if c.Name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// A command that needs words is typed, not run; one that doesn't runs.
+func TestCommandMenu(t *testing.T) {
+	a, _, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	p := a.Pickers.(*fakePickers)
+	p.index = []int{commandIndex("help"), commandIndex("search")}
+	run, pre := a.commandMenu()
+	require(t, run == "/help" && pre == "", run, pre)
+	run, pre = a.commandMenu()
+	require(t, run == "" && pre == "/search ", run, pre)
+	run, pre = a.commandMenu() // Esc
+	require(t, run == "" && pre == "", run, pre)
+	require(t, p.asked[0] == "Commands (/ filters)", p.asked)
+}
+
+// Through the loop: / picks /exit from the menu, and the loop quits.
+func TestBareSlashRunsTheMenuChoice(t *testing.T) {
+	a, _, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	a.Pickers.(*fakePickers).index = []int{commandIndex("exit")}
+	a.In = strings.NewReader("/\nnever sent\n")
+	require(t, Run(context.Background(), a) == nil)
+	require(t, a.Sess.UserTurns == 0, "the loop quit before the next line")
+}

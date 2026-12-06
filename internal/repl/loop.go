@@ -23,6 +23,7 @@ import (
 // lineReader is readline in a terminal, a plain scanner otherwise.
 type lineReader interface {
 	ReadLine(prompt string) (string, error)
+	ReadLineDefault(prompt, def string) (string, error) // def is typed in, ready to edit
 	Close()
 }
 
@@ -37,15 +38,18 @@ func (s scanReader) ReadLine(string) (string, error) {
 	}
 	return "", io.EOF
 }
-func (scanReader) Close() {}
+func (s scanReader) ReadLineDefault(prompt, _ string) (string, error) { return s.ReadLine(prompt) }
+func (scanReader) Close()                                             {}
 
 type rlReader struct{ rl *readline.Instance }
 
-func (r rlReader) ReadLine(prompt string) (string, error) {
+func (r rlReader) ReadLine(prompt string) (string, error) { return r.ReadLineDefault(prompt, "") }
+
+func (r rlReader) ReadLineDefault(prompt, def string) (string, error) {
 	cfg := r.rl.GetConfig()
 	cfg.Prompt = prompt
 	r.rl.SetConfig(cfg)
-	return r.rl.ReadLine()
+	return r.rl.ReadLineWithDefault(def)
 }
 func (r rlReader) Close() { r.rl.Close() }
 
@@ -83,11 +87,13 @@ func Run(ctx context.Context, a *App) error {
 	if a.Term.Rich {
 		prompt = a.Term.Accent("› ")
 	}
+	prefill := "" // typed into the next prompt, from the command list
 	for {
 		if a.Term.Rich {
 			a.printf("%s\n", a.status())
 		}
-		line, err := r.ReadLine(prompt)
+		line, err := r.ReadLineDefault(prompt, prefill)
+		prefill = ""
 		if errors.Is(err, readline.ErrInterrupt) {
 			continue // Ctrl-C at the prompt just clears the line
 		}
@@ -98,6 +104,9 @@ func Run(ctx context.Context, a *App) error {
 		text := strings.TrimSpace(line)
 		if text == `"""` {
 			text = readMulti(r)
+		}
+		if text == "/" {
+			text, prefill = a.commandMenu()
 		}
 		if text == "" {
 			continue
@@ -125,6 +134,25 @@ func (a *App) command(ctx context.Context, text string) (handled, quit bool, err
 		err = errors.New("cancelled")
 	}
 	return
+}
+
+// commandMenu lists every command in a filterable picker. A command that
+// needs words (its Args start with "<") comes back as prefill, to finish
+// typing; any other comes back to run. Esc gives neither.
+func (a *App) commandMenu() (run, prefill string) {
+	reg := Registry()
+	rows := make([]string, len(reg))
+	for i, c := range reg {
+		rows[i] = fmt.Sprintf("/%-10s %s", c.Name, strings.TrimSpace(c.Args+"  "+c.Help))
+	}
+	i, err := a.Pickers.PickIndex("Commands (/ filters)", rows)
+	if err != nil {
+		return "", ""
+	}
+	if strings.HasPrefix(reg[i].Args, "<") {
+		return "", "/" + reg[i].Name + " "
+	}
+	return "/" + reg[i].Name, ""
 }
 
 func readMulti(r lineReader) string {
