@@ -82,3 +82,26 @@ Sleep 4s
 Type "/exit"
 Enter
 Sleep 1s
+Hide
+Type "clear"
+Enter
+Show
+
+Type "burrow --tui -m qwen3"
+Sleep 400ms
+Enter
+Wait+Screen /dashboard/
+Sleep 2s
+Type "name three uses for a Raspberry Pi, one line each"
+Sleep 400ms
+Enter
+Wait+Screen@150s /\d+\.\ds · \d+ tokens/
+Sleep 3s
+Tab
+Sleep 1500ms
+Down
+Sleep 1500ms
+Escape
+Sleep 1s
+Ctrl+D
+Sleep 2s

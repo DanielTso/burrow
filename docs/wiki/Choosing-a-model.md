@@ -10,7 +10,7 @@ burrow is built for small models, 0.5B to 8B parameters, which run on ordinary l
 | `ai/mistral` | ~4 GB | Longer, more fluent answers, if you have the memory |
 | `ai/smollm2` | ~0.3 GB | Tiny and very fast. Good for testing, weak at everything else |
 
-Pull one with `docker model pull ai/qwen3:4b`, or `/pull ai/qwen3:4b` inside burrow.
+Pull one with `docker model pull ai/qwen3:4b`, or `/pull ai/qwen3:4b` inside burrow. To look around first, `/browse` lists the models on Docker Hub you can chat with, the ones that fit your machine first, each labelled with what it is (thinking, MoE, vision, coding…).
 
 ## For `/code`
 

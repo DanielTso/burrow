@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -62,6 +63,12 @@ type App struct {
 	Err     io.Writer // diagnostics (stderr in one-shot); nil = Term.Out
 	Cwd     string
 	HW      *hw.Memory // memory models can use here; nil when unknown or Model Runner is elsewhere
+	// Exec runs a program that takes over the terminal ($EDITOR); a
+	// full-screen front end sets it to step aside meanwhile. nil runs it here.
+	Exec func(*exec.Cmd) error
+	// PullInBackground starts a download the user can chat through (the
+	// TUI's models panel); nil: /browse pulls in the foreground.
+	PullInBackground func(ref string)
 
 	Sess          *chat.Session
 	Models        []dmr.Model

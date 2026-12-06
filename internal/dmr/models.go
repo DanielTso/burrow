@@ -76,6 +76,24 @@ type pullWire struct {
 	} `json:"layer"`
 }
 
+// PullProgress adds up a pull's layers into one figure.
+type PullProgress struct{ layers map[string][2]int64 }
+
+// Add records e and returns the bytes done and the total so far.
+func (p *PullProgress) Add(e PullEvent) (current, total int64) {
+	if p.layers == nil {
+		p.layers = map[string][2]int64{}
+	}
+	if e.LayerID != "" {
+		p.layers[e.LayerID] = [2]int64{e.LayerCurrent, e.LayerSize}
+	}
+	for _, l := range p.layers {
+		current += l[0]
+		total += l[1]
+	}
+	return current, max(total, e.Total)
+}
+
 // Pull downloads or updates ref, reporting progress. It succeeds only if
 // DMR sends a "success" event; an "error" event becomes the returned error.
 func (c *Client) Pull(ctx context.Context, ref string, onEvent func(PullEvent)) error {

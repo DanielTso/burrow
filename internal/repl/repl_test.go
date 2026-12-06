@@ -472,11 +472,11 @@ func TestCommandMenu(t *testing.T) {
 	a, _, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
 	p := a.Pickers.(*fakePickers)
 	p.index = []int{commandIndex("help"), commandIndex("search")}
-	run, pre := a.commandMenu()
+	run, pre := a.CommandMenu()
 	require(t, run == "/help" && pre == "", run, pre)
-	run, pre = a.commandMenu()
+	run, pre = a.CommandMenu()
 	require(t, run == "" && pre == "/search ", run, pre)
-	run, pre = a.commandMenu() // Esc
+	run, pre = a.CommandMenu() // Esc
 	require(t, run == "" && pre == "", run, pre)
 	require(t, p.asked[0] == "Commands (/ filters)", p.asked)
 }
@@ -644,4 +644,44 @@ func TestCancelledPickerIsNotAnError(t *testing.T) {
 	a.Pickers.(*fakePickers).cancel = true
 	handled, _, err := a.command(context.Background(), "/resume")
 	require(t, handled && err == nil && strings.Contains(out.String(), "cancelled"), err, out.String())
+}
+
+// TUI hooks: RunCommand cancels on its own context, not on SIGINT.
+func TestRunCommandCancelledContext(t *testing.T) {
+	a, out, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	a.Sess.Send(context.Background(), "hi", func(dmr.Delta) {})
+	a.Pickers.(*fakePickers).cancel = true
+	handled, quit, err := a.RunCommand(context.Background(), "/resume")
+	require(t, handled && !quit && err == nil && strings.Contains(out.String(), "cancelled"), err, out.String())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _, err = a.RunCommand(ctx, "/pull ai/whatever")
+	require(t, err != nil && err.Error() == "cancelled", err)
+}
+
+func TestSnapshotReadsTheChat(t *testing.T) {
+	a, _, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	tmp := 0.2
+	a.Sess.Temp = &tmp
+	s := a.Snapshot()
+	require(t, s.Model == "ai/smollm2" && s.Temp == "0.2" && s.Window > 0 && s.Estimated, s)
+	require(t, len(s.Models) == len(a.Models), s.Models)
+	require(t, s.Memory == a.Cfg.Memory.Enabled, s.Memory)
+}
+
+type diffPickers struct {
+	*fakePickers
+	shown string
+}
+
+func (d *diffPickers) ConfirmDiff(diff string) (bool, error) { d.shown = diff; return true, nil }
+
+func TestDiffGoesToPickersThatShowIt(t *testing.T) {
+	a, out, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	d := &diffPickers{fakePickers: &fakePickers{}}
+	a.Pickers = d
+	ok, err := replUI{a}.ConfirmDiff("+new\n")
+	require(t, ok && err == nil && d.shown == "+new\n", ok, err, d.shown)
+	require(t, !strings.Contains(out.String(), "+new"), "diff printed inline too")
 }

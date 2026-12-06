@@ -58,12 +58,21 @@ func Registry() []Command {
 		{"search", "<words>", "find words in past chats", cmdSearch},
 		{"temp", "[0-2|auto]", "set the temperature (auto: effort picks it)", cmdTemp},
 		{"settings", "", "model, effort, temperature, memory and thinking in one place", cmdSettings},
+		{"browse", "[words]", "find models on Docker Hub you can chat with, and download one", cmdBrowse},
 	}
 }
 
 // newerCommands were added after their prefixes already ran an older
 // command, so they lose prefix ties: /t stays /think, /se stays /sessions.
-var newerCommands = map[string]bool{"search": true, "temp": true, "settings": true}
+var newerCommands = map[string]bool{"search": true, "temp": true, "settings": true, "browse": true}
+
+// ResolveCommand is resolveCommand for other front ends (the TUI).
+func ResolveCommand(name string) (cmd Command, ok bool, candidates []Command) {
+	return resolveCommand(name)
+}
+
+// TempPresets are the /temp choices offered by pickers and completion.
+func TempPresets() []string { return append([]string(nil), tempPresets...) }
 
 // resolveCommand picks the command a typed name runs. An exact name wins,
 // then a unique prefix, then the one older command among several matches.
@@ -201,24 +210,14 @@ func cmdPull(ctx context.Context, a *App, args string) error {
 	if args == "" {
 		return errors.New("usage: /pull <ref>, e.g. /pull ai/qwen3:4b")
 	}
-	layers := map[string][2]int64{}
+	var prog dmr.PullProgress
 	last := time.Time{}
 	err := a.DMR.Pull(ctx, args, func(e dmr.PullEvent) {
-		if e.LayerID != "" {
-			layers[e.LayerID] = [2]int64{e.LayerCurrent, e.LayerSize}
-		}
+		cur, tot := prog.Add(e)
 		if !a.Term.Rich || e.Type != "progress" || time.Since(last) < 100*time.Millisecond {
 			return
 		}
 		last = time.Now()
-		var cur, tot int64
-		for _, l := range layers {
-			cur += l[0]
-			tot += l[1]
-		}
-		if e.Total > tot {
-			tot = e.Total
-		}
 		a.printf("\r\x1b[K%s", ui.ProgressLine(cur, tot, a.Term.Width()))
 	})
 	if a.Term.Rich {
@@ -589,8 +588,14 @@ func cmdMemory(_ context.Context, a *App, args string) error {
 				return err
 			}
 			cmd := exec.Command(bin, append(parts[1:], a.Mem.Path)...)
-			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-			if err := cmd.Run(); err != nil {
+			run := a.Exec
+			if run == nil {
+				run = func(c *exec.Cmd) error {
+					c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+					return c.Run()
+				}
+			}
+			if err := run(cmd); err != nil {
 				return fmt.Errorf("editor: %w", err)
 			}
 			a.reloadMemory()

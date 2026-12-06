@@ -98,7 +98,7 @@ func StatusBar(t Term, model, effortDesc string, memoryOn bool, used, window int
 		if estimated {
 			approx = "≈"
 		}
-		ctx = approx + fmtTokens(used) + " / " + fmtTokens(window) + " used"
+		ctx = approx + FmtTokens(used) + " / " + FmtTokens(window) + " used"
 	}
 	if !t.Rich {
 		parts := []string{ShortModel(model), effortDesc, mem}
@@ -118,12 +118,28 @@ func StatusBar(t Term, model, effortDesc string, memoryOn bool, used, window int
 	return s + t.Dim(" · "+cwd)
 }
 
-// fmtTokens writes a token count short: 850, 2.1k, 8k.
-func fmtTokens(n int) string {
+// FmtTokens writes a token count short: 850, 2.1k, 8k.
+func FmtTokens(n int) string {
 	if n < 1024 {
 		return strconv.Itoa(n)
 	}
 	return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/1024), ".0") + "k"
+}
+
+// DiffLines colours a unified diff for the terminal, one string per line.
+func DiffLines(t Term, diff string) []string {
+	lines := strings.Split(strings.TrimRight(diff, "\n"), "\n")
+	for i, l := range lines {
+		switch {
+		case strings.HasPrefix(l, "+++"), strings.HasPrefix(l, "---"), strings.HasPrefix(l, "@@"), strings.HasPrefix(l, `\`):
+			lines[i] = t.Dim(l)
+		case strings.HasPrefix(l, "+"):
+			lines[i] = t.Added(l)
+		case strings.HasPrefix(l, "-"):
+			lines[i] = t.Removed(l)
+		}
+	}
+	return lines
 }
 
 // IDWidth is the width of the longest model id, so model lists line up.
@@ -151,12 +167,25 @@ func newForm(fields ...huh.Field) *huh.Form {
 	return huh.NewForm(huh.NewGroup(fields...)).WithKeyMap(km)
 }
 
-// PickModel shows an arrow-key list of local models. notes (by model id) add
-// a remark to a row, like "· too big".
-func PickModel(models []dmr.Model, current string, notes map[string]string) (string, error) {
+// The *Form constructors build each picker without running it, so a
+// full-screen front end can show it inside its own window. The value the
+// returned pointer points at is the answer once the form completes.
+
+// PickModelForm is an arrow-key list of local models. notes (by model id)
+// add a remark to a row, like "· too big".
+func PickModelForm(models []dmr.Model, current string, notes map[string]string) (*huh.Form, *string) {
 	choice := current
-	err := newForm(huh.NewSelect[string]().Title("Pick a model").Options(modelOptions(models, current, notes)...).Value(&choice)).Run()
-	return choice, err
+	return newForm(huh.NewSelect[string]().Title("Pick a model").Options(modelOptions(models, current, notes)...).Value(&choice)), &choice
+}
+
+// PickModel shows PickModelForm and returns the chosen model.
+func PickModel(models []dmr.Model, current string, notes map[string]string) (string, error) {
+	return run(PickModelForm(models, current, notes))
+}
+
+func run[T any](f *huh.Form, v *T) (T, error) {
+	err := f.Run()
+	return *v, err
 }
 
 func modelOptions(models []dmr.Model, current string, notes map[string]string) []huh.Option[string] {
@@ -188,8 +217,8 @@ type SettingsChoices struct {
 	Temps        []string
 }
 
-// EditSettings is one form over every setting. Esc returns an error.
-func EditSettings(cur Settings, ch SettingsChoices) (Settings, error) {
+// EditSettingsForm is one form over every setting.
+func EditSettingsForm(cur Settings, ch SettingsChoices) (*huh.Form, *Settings) {
 	s := cur
 	temps := make([]huh.Option[string], len(ch.Temps))
 	for i, t := range ch.Temps {
@@ -198,21 +227,30 @@ func EditSettings(cur Settings, ch SettingsChoices) (Settings, error) {
 	onOff := func(on, off string, v bool) []huh.Option[bool] {
 		return []huh.Option[bool]{huh.NewOption(on, true).Selected(v), huh.NewOption(off, false).Selected(!v)}
 	}
-	err := newForm(
+	f := newForm(
 		huh.NewSelect[string]().Title("Model").Options(modelOptions(ch.Models, s.Model, ch.Notes)...).Value(&s.Model),
 		effortSelect("Effort (for "+ShortModel(cur.Model)+")", ch.EffortLabels, &s.Effort),
 		huh.NewSelect[string]().Title("Temperature (auto: effort picks it)").Options(temps...).Value(&s.Temp),
 		huh.NewSelect[bool]().Title("Memory").Options(onOff("on", "off", s.Memory)...).Value(&s.Memory),
 		huh.NewSelect[bool]().Title("Thinking").Options(onOff("always: stream it", "auto: a summary line", s.ThinkAlways)...).Value(&s.ThinkAlways),
-	).Run()
-	return s, err
+	)
+	return f, &s
 }
 
-// PickEffort shows the four effort levels, each with what it does.
-func PickEffort(title string, current chat.Effort, labels map[chat.Effort]string) (chat.Effort, error) {
+// EditSettings shows EditSettingsForm. Esc returns an error.
+func EditSettings(cur Settings, ch SettingsChoices) (Settings, error) {
+	return run(EditSettingsForm(cur, ch))
+}
+
+// PickEffortForm lists the four effort levels, each with what it does.
+func PickEffortForm(title string, current chat.Effort, labels map[chat.Effort]string) (*huh.Form, *chat.Effort) {
 	choice := current
-	err := newForm(effortSelect(title, labels, &choice)).Run()
-	return choice, err
+	return newForm(effortSelect(title, labels, &choice)), &choice
+}
+
+// PickEffort shows PickEffortForm.
+func PickEffort(title string, current chat.Effort, labels map[chat.Effort]string) (chat.Effort, error) {
+	return run(PickEffortForm(title, current, labels))
 }
 
 func effortSelect(title string, labels map[chat.Effort]string, choice *chat.Effort) *huh.Select[chat.Effort] {
@@ -223,30 +261,36 @@ func effortSelect(title string, labels map[chat.Effort]string, choice *chat.Effo
 	return huh.NewSelect[chat.Effort]().Title(title).Options(opts...).Value(choice)
 }
 
-// PickIndex shows items and returns the chosen index.
-func PickIndex(title string, items []string) (int, error) {
+// PickIndexForm lists items; the answer is the chosen index.
+func PickIndexForm(title string, items []string) (*huh.Form, *int) {
 	choice := 0
 	opts := make([]huh.Option[int], len(items))
 	for i, it := range items {
 		opts[i] = huh.NewOption(it, i)
 	}
-	err := newForm(huh.NewSelect[int]().Title(title).Options(opts...).Value(&choice)).Run()
-	return choice, err
+	return newForm(huh.NewSelect[int]().Title(title).Options(opts...).Value(&choice)), &choice
 }
 
-// Confirm asks a yes/no question.
-func Confirm(prompt string) (bool, error) {
+// PickIndex shows PickIndexForm.
+func PickIndex(title string, items []string) (int, error) { return run(PickIndexForm(title, items)) }
+
+// ConfirmForm asks a yes/no question.
+func ConfirmForm(prompt string) (*huh.Form, *bool) {
 	yes := false
-	err := newForm(huh.NewConfirm().Title(prompt).Value(&yes)).Run()
-	return yes, err
+	return newForm(huh.NewConfirm().Title(prompt).Value(&yes)), &yes
 }
 
-// EditLine lets the user edit one line of text.
-func EditLine(title, initial string) (string, error) {
+// Confirm shows ConfirmForm.
+func Confirm(prompt string) (bool, error) { return run(ConfirmForm(prompt)) }
+
+// EditLineForm lets the user edit one line of text.
+func EditLineForm(title, initial string) (*huh.Form, *string) {
 	v := initial
-	err := newForm(huh.NewInput().Title(title).Value(&v)).Run()
-	return v, err
+	return newForm(huh.NewInput().Title(title).Value(&v)), &v
 }
+
+// EditLine shows EditLineForm.
+func EditLine(title, initial string) (string, error) { return run(EditLineForm(title, initial)) }
 
 // Highlight draws a search snippet with its matched words standing out:
 // accent-colored in a rich terminal, [bracketed] otherwise.

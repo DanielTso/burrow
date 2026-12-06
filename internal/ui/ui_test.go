@@ -189,7 +189,7 @@ func TestHighlightRich(t *testing.T) {
 
 func TestFmtTokens(t *testing.T) {
 	for n, want := range map[int]string{0: "0", 850: "850", 1023: "1023", 2150: "2.1k", 8192: "8k", 16384: "16k", 131072: "128k"} {
-		require(t, fmtTokens(n) == want, n, fmtTokens(n))
+		require(t, FmtTokens(n) == want, n, FmtTokens(n))
 	}
 }
 

@@ -93,3 +93,18 @@ func TestSearchLongChatDoesNotHideOthers(t *testing.T) {
 	hits, err := st.Search([]string{"vulkan"}, 10)
 	require(t, err == nil && len(hits) == 2, err, len(hits))
 }
+
+// The TUI sidebar searches as you type: the last word may be unfinished.
+func TestSearchAsYouTypeMatchesTheLastWordAsAPrefix(t *testing.T) {
+	st, _ := open(t)
+	py, _ := st.NewSession("m")
+	st.AddMessage(py, StoredMessage{Role: "user", Content: "help with python lists"})
+	hits, err := st.SearchAsYouType([]string{"pyth"}, 10)
+	require(t, err == nil && len(hits) == 1 && hits[0].Session.ID == py, err, hits)
+	hits, _ = st.SearchAsYouType([]string{"lis", "pyth"}, 10) // only the last word is a prefix
+	require(t, len(hits) == 0, hits)
+	hits, err = st.SearchAsYouType([]string{`py"*`}, 10) // still literal
+	require(t, err == nil, err)
+	hits, _ = st.Search([]string{"pyth"}, 10) // /search keeps whole words
+	require(t, len(hits) == 0, hits)
+}

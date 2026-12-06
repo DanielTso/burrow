@@ -152,17 +152,18 @@ type replUI struct{ a *App }
 func (u replUI) Status(l string) { u.a.dimln(l) }
 func (u replUI) Say(l string)    { u.a.dimln(l) }
 func (u replUI) Writing() func() { return ui.Spinner(u.a.Term, func() string { return "writing…" }) }
+
+// DiffConfirmer is a Pickers that shows a /code diff itself (in its own
+// pane) and asks whether to apply it.
+type DiffConfirmer interface {
+	ConfirmDiff(diff string) (bool, error)
+}
+
 func (u replUI) ConfirmDiff(diff string) (bool, error) {
-	t := u.a.Term
-	for _, l := range strings.Split(strings.TrimRight(diff, "\n"), "\n") {
-		switch {
-		case strings.HasPrefix(l, "+++"), strings.HasPrefix(l, "---"), strings.HasPrefix(l, "@@"), strings.HasPrefix(l, `\`):
-			l = t.Dim(l)
-		case strings.HasPrefix(l, "+"):
-			l = t.Added(l)
-		case strings.HasPrefix(l, "-"):
-			l = t.Removed(l)
-		}
+	if d, ok := u.a.Pickers.(DiffConfirmer); ok {
+		return d.ConfirmDiff(diff)
+	}
+	for _, l := range ui.DiffLines(u.a.Term, diff) {
 		u.a.printf("  %s\n", l)
 	}
 	return u.a.Pickers.Confirm("apply? [y/n]")

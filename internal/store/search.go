@@ -18,9 +18,22 @@ type Hit struct {
 // (stemmed, so "crash" finds "crashed"). Each word is matched literally,
 // never as FTS5 syntax. Hits are best match first, one per chat, at most limit.
 func (s *Store) Search(words []string, limit int) ([]Hit, error) {
+	return s.search(words, limit, false)
+}
+
+// SearchAsYouType is Search with the last word matched as a prefix, for a
+// search box that updates while the word is still being typed.
+func (s *Store) SearchAsYouType(words []string, limit int) ([]Hit, error) {
+	return s.search(words, limit, true)
+}
+
+func (s *Store) search(words []string, limit int, prefixLast bool) ([]Hit, error) {
 	var q []string
 	for _, w := range words {
 		q = append(q, `"`+strings.ReplaceAll(w, `"`, `""`)+`"`)
+	}
+	if prefixLast && len(q) > 0 {
+		q[len(q)-1] += "*"
 	}
 	if len(q) == 0 || limit <= 0 {
 		return nil, nil

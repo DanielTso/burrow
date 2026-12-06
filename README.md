@@ -32,6 +32,7 @@ Small models on a home computer aren't as smart as the giant ones, but they're f
 make install          # builds ./burrow and copies it to ~/.local/bin
 burrow --doctor       # can this machine run local models? (see below)
 burrow                # pick a model, start chatting
+burrow --tui          # the same chat, full screen, with live panels (see below)
 burrow -m ai/smollm2 -p "say hi"            # one answer, then exit
 cat notes.txt | burrow -m ai/qwen3:4b -p "summarize"
 ```
@@ -39,6 +40,8 @@ cat notes.txt | burrow -m ai/qwen3:4b -p "summarize"
 Or download a binary from the [releases](https://github.com/DanielTso/burrow/releases): `burrow-linux-amd64`, `burrow-linux-arm64` (Raspberry Pi, ARM servers, Jetson) `burrow-darwin-arm64` (Apple Silicon) or `burrow-windows-amd64.exe`, and check it against `SHA256SUMS` (`sha256sum -c`, or `shasum -a 256 -c` on a Mac). The Mac binary isn't signed, so macOS asks you to allow it the first time. On Windows, the Linux binary inside WSL is the tested route; the Windows binary passes the tests in CI but hasn't been run against Model Runner yet, and it shows no fits / tight / too big marks.
 
 You need Docker Model Runner running (`docker model status`) and at least one model (`docker model pull ai/qwen3:4b`, or `/pull` inside burrow).
+
+To see what else you could run, `/browse` lists the models on Docker Hub you can chat with, fits first, each with its size, whether it fits this machine, and what it is: thinking, MoE, vision, audio, coding, tools or long context. The labels are read from the names and Docker Hub's short descriptions, so treat them as a guess. It looks at Docker Hub's 100 most popular models; add words (`/browse vision`) to search past them. Image, embedding, reranking and speech models are left out, and so are models whose engine (such as vLLM) isn't installed in your Model Runner. Vision and audio describe the model; burrow itself only sends text. `/browse` is the one time burrow reaches the internet, through the `docker model search` command, and only when you ask; it needs the `docker` command on this machine.
 
 Short names work everywhere: `-m qwen3` finds `docker.io/ai/qwen3:4b-instruct-2507`, and a name without a tag picks `:latest`. If a short name fits more than one model, burrow lists them and asks you to say which.
 
@@ -50,6 +53,7 @@ Short names work everywhere: `-m qwen3` finds `docker.io/ai/qwen3:4b-instruct-25
 | `/models` | list local models, and whether each fits this machine |
 | `/doctor` | check this machine and Model Runner before running models (see below) |
 | `/pull <ref>` | download or update a model, with progress |
+| `/browse [words]` | models on Docker Hub you can chat with: what each is, its size, whether it fits; pick one to download |
 | `/rm <ref>` | delete a local model (asks first) |
 | `/effort off\|low\|med\|high` | how hard the model works (see below); alone, a picker that says what each level does |
 | `/temp 0-2\|auto` | set the temperature for the run, overriding the one effort picks (`auto` hands it back) |
@@ -68,6 +72,19 @@ Short names work everywhere: `-m qwen3` finds `docker.io/ai/qwen3:4b-instruct-25
 | `/help`, `/exit` | |
 
 Type `/` and Enter for a list of every command: type to filter it, and pick one. While you type a command, the rest of its name and what it does show dim after the cursor; Right arrow takes it. Commands accept unique prefixes (`/exp` = `/export`), and where a prefix fits an old and a new command, the old one wins (`/se` = `/sessions`). Tab completes commands, model names and session ids. Esc (or Ctrl-C) closes a picker without changing anything. Ctrl-C stops a reply without quitting; Ctrl-D quits. Type `"""` on its own line to start and end multi-line input.
+
+## Full screen (`--tui`)
+
+`burrow --tui` is the same chat with the whole screen to work with. Every command, `/code` and your saved chats work the same; on top of that you get:
+
+- **Dashboard:** model, effort, temperature, memory, a context gauge that fills while a reply streams, and tokens per second.
+- **Chats sidebar:** your saved chats; type to search them, Enter to reopen one.
+- **Thinking pane:** a thinking model's reasoning streams beside the answer. Ctrl-T shows or hides it (`/think always` opens it by itself).
+- **Models panel:** local models with their fits / tight / too big marks. Press `b` here (or type `/browse`) to find more on Docker Hub; `/pull` and `/browse` download in the background with a progress bar here, so you can keep chatting.
+- **Machine panel:** graphics card and RAM use, and which models Model Runner has loaded, updated every two seconds.
+- **`/code` diffs** open in their own pane you can scroll before you answer y or n.
+
+Enter sends and Alt-Enter adds a line. Tab completes a `/command`, or moves between the input, chats, chat and models. PgUp, PgDn and the mouse wheel scroll; hold Shift to select text with the mouse, or Ctrl-Y copies the last answer. Alt-T opens the temperature list (the same as `/temp`). Ctrl-B and Ctrl-P hide the sidebars (they hide by themselves on a narrow terminal), F1 lists the keys, Ctrl-C stops a reply, and Ctrl-D quits. `--tui` needs a terminal, so it doesn't combine with `-p` or piped input.
 
 ## Fixing code
 

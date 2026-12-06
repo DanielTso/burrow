@@ -110,7 +110,7 @@ func Run(ctx context.Context, a *App) error {
 			text = readMulti(r)
 		}
 		if text == "/" {
-			text, prefill = a.commandMenu()
+			text, prefill = a.CommandMenu()
 		}
 		if text == "" {
 			continue
@@ -134,20 +134,35 @@ func (a *App) command(ctx context.Context, text string) (handled, quit bool, err
 	cmdCtx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
 	handled, quit, err = Dispatch(cmdCtx, a, text)
-	switch {
-	case errors.Is(err, ui.ErrCancelled): // a picker closed with Esc: a choice, not a failure
-		a.dimln(strings.Replace(err.Error(), ui.ErrCancelled.Error(), "cancelled", 1))
-		err = nil
-	case err != nil && cmdCtx.Err() != nil && ctx.Err() == nil:
-		err = errors.New("cancelled")
-	}
-	return
+	return handled, quit, a.commandErr(ctx, cmdCtx, err)
 }
 
-// commandMenu lists every command in a filterable picker. A command that
+// RunCommand runs one slash command for a front end that cancels ctx
+// itself (instead of on SIGINT). A cancelled command or picker is a dim
+// note, not an error.
+func (a *App) RunCommand(ctx context.Context, text string) (handled, quit bool, err error) {
+	handled, quit, err = Dispatch(ctx, a, text)
+	return handled, quit, a.commandErr(context.Background(), ctx, err)
+}
+
+// commandErr turns a picker closed with Esc into a dim "cancelled" (a
+// choice, not a failure), and an error caused by cancelling the command's
+// own context (not the parent's) into "cancelled".
+func (a *App) commandErr(parent, cmdCtx context.Context, err error) error {
+	switch {
+	case errors.Is(err, ui.ErrCancelled):
+		a.dimln(strings.Replace(err.Error(), ui.ErrCancelled.Error(), "cancelled", 1))
+		return nil
+	case err != nil && cmdCtx.Err() != nil && parent.Err() == nil:
+		return errors.New("cancelled")
+	}
+	return err
+}
+
+// CommandMenu lists every command in a filterable picker. A command that
 // needs words (its Args start with "<") comes back as prefill, to finish
 // typing; any other comes back to run. Esc gives neither.
-func (a *App) commandMenu() (run, prefill string) {
+func (a *App) CommandMenu() (run, prefill string) {
 	reg := Registry()
 	rows := make([]string, len(reg))
 	for i, c := range reg {
@@ -211,18 +226,7 @@ func (a *App) turn(ctx context.Context, text string) {
 	stopSpin()
 	render.Close()
 	a.LastReasoning = reply.Reasoning
-	if reply.Interrupted && err == nil {
-		a.dimln("(stopped)")
-	}
-	if reply.Warning != "" { // after the redraw, so it can't be erased
-		a.warnln(reply.Warning)
-	}
-	if reply.CutOff {
-		a.dimln("✂ reply hit the length limit · " + cutOffHint(a.Sess.Effort, a.Sess.Caps))
-	}
-	if reply.Trimmed > 0 {
-		a.dimln(fmt.Sprintf("↺ trimmed %d old messages to fit %s's %dk context", reply.Trimmed, shortName(a.Sess.Model), a.Sess.Caps.Context/1024))
-	}
+	a.ReplyNotes(reply, err) // after the redraw, so they can't be erased
 	if err != nil {
 		a.printf("%s\n", a.Term.Err(err.Error()))
 		return
@@ -233,6 +237,24 @@ func (a *App) turn(ctx context.Context, text string) {
 			stats += fmt.Sprintf(" · %d cached", reply.Usage.CachedTokens)
 		}
 		a.dimln(stats)
+	}
+}
+
+// ReplyNotes prints what to know after a reply: it was stopped, saving
+// failed, it hit the length limit, or old messages were dropped. err is the
+// reply's error (a stopped reply with an error says so itself).
+func (a *App) ReplyNotes(reply chat.Reply, err error) {
+	if reply.Interrupted && err == nil {
+		a.dimln("(stopped)")
+	}
+	if reply.Warning != "" {
+		a.warnln(reply.Warning)
+	}
+	if reply.CutOff {
+		a.dimln("✂ reply hit the length limit · " + cutOffHint(a.Sess.Effort, a.Sess.Caps))
+	}
+	if reply.Trimmed > 0 {
+		a.dimln(fmt.Sprintf("↺ trimmed %d old messages to fit %s's %dk context", reply.Trimmed, shortName(a.Sess.Model), a.Sess.Caps.Context/1024))
 	}
 }
 

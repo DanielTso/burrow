@@ -20,6 +20,7 @@ import (
 	"burrow/internal/memory"
 	"burrow/internal/repl"
 	"burrow/internal/store"
+	"burrow/internal/tui"
 	"burrow/internal/ui"
 )
 
@@ -45,6 +46,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, env func(stri
 	plain := fs.Bool("plain", false, "no colors or formatting")
 	showVersion := fs.Bool("version", false, "print version and exit")
 	doctor := fs.Bool("doctor", false, "check this machine and Model Runner for running local models, then exit")
+	fullScreen := fs.Bool("tui", false, "full-screen app with live panels (chats, thinking, models, machine)")
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "usage: burrow [flags]            interactive chat\n       burrow -p \"question\"     one answer, then exit\n       cat file | burrow -p \"summarize\"\n\nflags:\n")
 		fs.PrintDefaults()
@@ -88,6 +90,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, env func(stri
 	}
 
 	oneShot := *prompt != "" || !isTTY(stdin)
+	if *fullScreen && (oneShot || !isTTY(stdout)) {
+		return fail(2, "--tui needs a terminal; it can't be used with -p, piped input or redirected output")
+	}
 	var t ui.Term
 	if f, ok := stdout.(*os.File); ok && !oneShot {
 		t = ui.Detect(f, cfg.Render == "plain")
@@ -145,21 +150,32 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, env func(stri
 		return fail(1, "no models yet — pull one first: docker model pull ai/qwen3:4b")
 	}
 
-	chosen := *model
-	if chosen == "" {
-		chosen = cfg.Model
-	}
-	if chosen == "" {
-		if oneShot { // the picker needs a terminal, not colour (NO_COLOR / --plain still get it)
-			return fail(1, "no model selected; use -m <model> (see: docker model ls)")
+	errNoModel := errors.New("no model selected; use -m <model> (see: docker model ls)")
+	start := func(ctx context.Context) error {
+		chosen := *model
+		if chosen == "" {
+			chosen = cfg.Model
 		}
-		if chosen, err = a.PickModel(""); errors.Is(err, ui.ErrCancelled) {
-			return fail(1, "no model selected; use -m <model> (see: docker model ls)")
-		} else if err != nil {
+		if chosen == "" {
+			if oneShot { // the picker needs a terminal, not colour (NO_COLOR / --plain still get it)
+				return errNoModel
+			}
+			var err error
+			if chosen, err = a.PickModel(""); errors.Is(err, ui.ErrCancelled) {
+				return errNoModel
+			} else if err != nil {
+				return err
+			}
+		}
+		return a.StartSession(ctx, chosen, *noMemory)
+	}
+	if *fullScreen {
+		if err := tui.Run(a, start, stdout); err != nil {
 			return fail(1, "%v", err)
 		}
+		return 0
 	}
-	if err := a.StartSession(ctx, chosen, *noMemory); err != nil {
+	if err := start(ctx); err != nil {
 		return fail(1, "%v", err)
 	}
 
