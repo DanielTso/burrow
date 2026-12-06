@@ -465,3 +465,39 @@ func TestBareSlashRunsTheMenuChoice(t *testing.T) {
 	require(t, Run(context.Background(), a) == nil)
 	require(t, a.Sess.UserTurns == 0, "the loop quit before the next line")
 }
+
+func TestTempCommand(t *testing.T) {
+	a, _, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	ctx := context.Background()
+	_, _, err := Dispatch(ctx, a, "/temp 0.2")
+	require(t, err == nil && a.Sess.Temp != nil && *a.Sess.Temp == 0.2, err)
+	require(t, strings.Contains(a.status(), "temp 0.2 (set)"), a.status())
+	_, _, err = Dispatch(ctx, a, "/temp hot")
+	require(t, err != nil && *a.Sess.Temp == 0.2, "a bad value changes nothing", err)
+	a.Sess.Send(ctx, "hi", func(dmr.Delta) {})
+	id := a.Sess.ID
+	Dispatch(ctx, a, "/new")
+	require(t, a.Sess.Temp != nil && *a.Sess.Temp == 0.2, "/new keeps it")
+	Dispatch(ctx, a, "/temp auto")
+	require(t, a.Sess.Temp == nil && !strings.Contains(a.status(), "(set)"), a.status())
+	Dispatch(ctx, a, "/temp 1")
+	Dispatch(ctx, a, "/resume "+id)
+	require(t, a.Sess.ID == id && a.Sess.Temp != nil && *a.Sess.Temp == 1, "/resume keeps it")
+}
+
+func TestTempPicker(t *testing.T) {
+	a, _, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	a.Pickers.(*fakePickers).index = []int{1, 0}
+	_, _, err := Dispatch(context.Background(), a, "/temp")
+	require(t, err == nil && a.Sess.Temp != nil && *a.Sess.Temp == 0.2, err)
+	_, _, err = Dispatch(context.Background(), a, "/temp")
+	require(t, err == nil && a.Sess.Temp == nil, "auto clears it", err)
+	_, _, err = Dispatch(context.Background(), a, "/temp") // Esc: unchanged
+	require(t, err == nil && a.Sess.Temp == nil, err)
+}
+
+func TestCompleterOffersTempPresets(t *testing.T) {
+	a, _, _ := newApp(t, &fakeChat{}, "ai/smollm2")
+	got, _ := completer{a: a}.Do([]rune("/temp a"), 7)
+	require(t, len(got) == 1 && string(got[0]) == "uto", got)
+}

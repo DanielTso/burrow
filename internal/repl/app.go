@@ -235,6 +235,9 @@ func (a *App) StartSession(ctx context.Context, model string, incognito bool) er
 	if err != nil {
 		return err
 	}
+	if a.Sess != nil {
+		s.Temp = a.Sess.Temp
+	}
 	if a.incognitoStore != nil {
 		a.incognitoStore.Close()
 		a.incognitoStore = nil
@@ -261,7 +264,7 @@ func (a *App) displayCwd() string {
 
 func (a *App) status() string {
 	mem := a.Cfg.Memory.Enabled && !a.Sess.Incognito
-	s := ui.StatusBar(a.Term, a.Sess.Model, chat.Describe(a.Sess.Effort, a.Sess.Caps), mem, a.displayCwd())
+	s := ui.StatusBar(a.Term, a.Sess.Model, chat.Describe(a.Sess.Effort, a.Sess.Caps, a.Sess.Temp), mem, a.displayCwd())
 	if a.Sess.Incognito {
 		s += a.Term.Dim(" · incognito")
 	}

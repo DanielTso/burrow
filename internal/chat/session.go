@@ -55,8 +55,9 @@ type Session struct {
 	Model      string
 	Caps       Caps
 	Effort     Effort
-	System     string // extra instructions from /system
-	MemoryText string // contents of USER.md ("" when memory is off)
+	Temp       *float64 // /temp override; nil: effort picks the temperature
+	System     string   // extra instructions from /system
+	MemoryText string   // contents of USER.md ("" when memory is off)
 	History    []dmr.Message
 	Incognito  bool
 	UserTurns  int
@@ -233,6 +234,10 @@ func (s *Session) Send(ctx context.Context, user string, onDelta func(dmr.Delta)
 	stream := func() (dmr.Usage, error) {
 		req := dmr.ChatRequest{Model: s.Model, Messages: msgs}
 		ApplyEffort(&req, s.Effort, s.Caps)
+		if s.Temp != nil {
+			t := *s.Temp
+			req.Temperature = &t
+		}
 		if req.MaxTokens == 0 || room < req.MaxTokens {
 			req.MaxTokens = room
 		}

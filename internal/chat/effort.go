@@ -2,6 +2,7 @@ package chat
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"burrow/internal/dmr"
@@ -26,6 +27,20 @@ func ParseEffort(s string) (Effort, error) {
 		return Med, nil
 	}
 	return "", fmt.Errorf("effort must be off, low, med or high (got %q)", s)
+}
+
+// ParseTemp reads a temperature override: a number from 0 to 2, or "auto"
+// (nil), which lets effort pick it.
+func ParseTemp(s string) (*float64, error) {
+	t := strings.ToLower(strings.TrimSpace(s))
+	if t == "auto" {
+		return nil, nil
+	}
+	v, err := strconv.ParseFloat(t, 64)
+	if err != nil || !(v >= 0 && v <= 2) {
+		return nil, fmt.Errorf("temperature must be between 0 and 2, or auto (got %q)", s)
+	}
+	return &v, nil
 }
 
 type sampling struct {
@@ -82,19 +97,27 @@ func BudgetFor(e Effort) (int, bool) {
 	return 0, false
 }
 
-// Describe says what e means for this model, for the status bar.
-func Describe(e Effort, c Caps) string {
+// Describe says what e means for this model, for the status bar. temp is
+// the /temp override (nil: none).
+func Describe(e Effort, c Caps, temp *float64) string {
+	set := ""
+	if temp != nil {
+		set = fmt.Sprintf(" · temp %.1f (set)", *temp)
+	}
 	if c.Thinking {
 		b, ok := BudgetFor(e)
 		switch {
 		case !ok:
-			return "thinking off"
+			return "thinking off" + set
 		case b < 0:
-			return "thinking · no budget limit"
+			return "thinking · no budget limit" + set
 		default:
-			return fmt.Sprintf("thinking · budget %d", b)
+			return fmt.Sprintf("thinking · budget %d", b) + set
 		}
 	}
 	s := nonThinking[e]
+	if temp != nil {
+		return fmt.Sprintf("≈%d tokens", s.maxTokens) + set
+	}
 	return fmt.Sprintf("≈%d tokens · temp %.1f", s.maxTokens, s.temp)
 }

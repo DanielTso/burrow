@@ -1,6 +1,7 @@
 package repl
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -53,7 +54,7 @@ func Registry() []Command {
 		{"help", "", "list commands", cmdHelp},
 		{"exit", "", "quit (Ctrl-D also works)", func(context.Context, *App, string) error { return errQuit }},
 		{"search", "<words>", "find words in past chats", cmdSearch},
-		{"temp", "[0-2|auto]", "set the temperature (auto: effort picks it)", notYet},
+		{"temp", "[0-2|auto]", "set the temperature (auto: effort picks it)", cmdTemp},
 		{"settings", "", "model, effort, temperature, memory and thinking in one place", notYet},
 	}
 }
@@ -139,7 +140,7 @@ func cmdModel(ctx context.Context, a *App, args string) error {
 	a.leave(ctx, a.Sess.Model, m.ID)
 	caps := a.useModel(ctx, m, a.Sess.Effort)
 	a.Sess.SwitchModel(m.ID, caps)
-	a.okln("switched to " + m.ID + " · " + chat.Describe(a.Sess.Effort, caps))
+	a.okln("switched to " + m.ID + " · " + chat.Describe(a.Sess.Effort, caps, a.Sess.Temp))
 	return nil
 }
 
@@ -273,7 +274,7 @@ func cmdEffort(ctx context.Context, a *App, args string) error {
 			a.dimln("kept the model's current thinking budget")
 		}
 	}
-	a.okln("effort " + string(e) + " · " + chat.Describe(e, a.Sess.Caps))
+	a.okln("effort " + string(e) + " · " + chat.Describe(e, a.Sess.Caps, a.Sess.Temp))
 	return nil
 }
 
@@ -306,6 +307,32 @@ func cmdSessions(_ context.Context, a *App, _ string) error {
 	for _, s := range ss {
 		a.printf("%s  %s  %-40s %s\n", a.Term.Accent(s.ID), s.Updated.Format("2006-01-02 15:04"), s.Title, a.Term.Dim(fmt.Sprintf("%d msgs · %s", s.Count, s.Model)))
 	}
+	return nil
+}
+
+// tempPresets are what /temp offers; "auto" lets effort pick.
+var tempPresets = []string{"auto", "0.2", "0.6", "0.8", "1.0"}
+
+func cmdTemp(_ context.Context, a *App, args string) error {
+	if args == "" {
+		labels := map[string]string{"0.2": "0.2 precise", "0.6": "0.6 balanced", "1.0": "1.0 creative"}
+		rows := make([]string, len(tempPresets))
+		for i, p := range tempPresets {
+			rows[i] = cmp.Or(labels[p], p)
+		}
+		rows[0] = "auto (effort picks: " + chat.Describe(a.Sess.Effort, a.Sess.Caps, nil) + ")"
+		i, err := a.Pickers.PickIndex("Temperature", rows)
+		if err != nil {
+			return nil // Esc
+		}
+		args = tempPresets[i]
+	}
+	t, err := chat.ParseTemp(args)
+	if err != nil {
+		return err
+	}
+	a.Sess.Temp = t
+	a.okln(chat.Describe(a.Sess.Effort, a.Sess.Caps, t))
 	return nil
 }
 
@@ -373,6 +400,7 @@ func cmdResume(ctx context.Context, a *App, args string) error {
 		return err
 	}
 	s.SwitchModel(m.ID, caps)
+	s.Temp = a.Sess.Temp
 	a.Sess = s
 	a.okln(fmt.Sprintf("resumed %s · %d messages", sess.ID, len(s.History)))
 	return nil

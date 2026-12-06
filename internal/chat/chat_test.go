@@ -88,9 +88,9 @@ func TestBudgets(t *testing.T) {
 }
 
 func TestDescribe(t *testing.T) {
-	require(t, Describe(Med, Caps{Thinking: true}) == "thinking · budget 2048", Describe(Med, Caps{Thinking: true}))
-	require(t, Describe(Off, Caps{Thinking: true}) == "thinking off", Describe(Off, Caps{Thinking: true}))
-	require(t, Describe(Med, Caps{}) == "≈1536 tokens · temp 0.6", Describe(Med, Caps{}))
+	require(t, Describe(Med, Caps{Thinking: true}, nil) == "thinking · budget 2048", Describe(Med, Caps{Thinking: true}, nil))
+	require(t, Describe(Off, Caps{Thinking: true}, nil) == "thinking off", Describe(Off, Caps{Thinking: true}, nil))
+	require(t, Describe(Med, Caps{}, nil) == "≈1536 tokens · temp 0.6", Describe(Med, Caps{}, nil))
 }
 
 // --- trim ---
@@ -196,4 +196,51 @@ func TestSwitchModelKeepsHistory(t *testing.T) {
 	require(t, last.Model == "b" && len(last.Messages) == 4, last) // system + 3
 	ms, _ := st.Messages(s.ID)
 	require(t, ms[3].Model == "b", ms[3])
+}
+
+func TestParseTemp(t *testing.T) {
+	v, err := ParseTemp("0.2")
+	require(t, err == nil && v != nil && *v == 0.2, v, err)
+	v, err = ParseTemp(" AUTO ")
+	require(t, err == nil && v == nil, v, err)
+	v, err = ParseTemp("0")
+	require(t, err == nil && *v == 0, v, err)
+	for _, bad := range []string{"hot", "3", "-1", "NaN", "Inf", "", "2.01"} {
+		_, err := ParseTemp(bad)
+		require(t, err != nil && strings.Contains(err.Error(), "between 0 and 2"), bad, err)
+	}
+}
+
+// /temp overrides the temperature effort picks, on every model: thinking
+// models otherwise send none.
+func TestTempOverridesEffortForEveryModel(t *testing.T) {
+	two := 0.2
+	for _, c := range []struct {
+		caps Caps
+		temp *float64
+		want any
+	}{
+		{Caps{Context: 8192}, &two, 0.2},
+		{Caps{Context: 8192}, nil, 0.6},
+		{Caps{Context: 8192, Thinking: true}, &two, 0.2},
+		{Caps{Context: 8192, Thinking: true}, nil, nil},
+	} {
+		fc := &scriptChat{steps: []step{{content: "ok"}}}
+		s, _ := NewSession(nil, fc, "m", c.caps, Med, "", true)
+		s.Temp = c.temp
+		send(t, s, "hi")
+		got := fc.got[0].Temperature
+		switch c.want {
+		case nil:
+			require(t, got == nil, c.caps, got)
+		default:
+			require(t, got != nil && *got == c.want.(float64), c.caps, got)
+		}
+	}
+}
+
+func TestDescribeWithTemp(t *testing.T) {
+	two := 0.2
+	require(t, Describe(Med, Caps{}, &two) == "≈1536 tokens · temp 0.2 (set)", Describe(Med, Caps{}, &two))
+	require(t, Describe(Med, Caps{Thinking: true}, &two) == "thinking · budget 2048 · temp 0.2 (set)", Describe(Med, Caps{Thinking: true}, &two))
 }
