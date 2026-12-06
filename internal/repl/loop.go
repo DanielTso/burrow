@@ -134,7 +134,11 @@ func (a *App) command(ctx context.Context, text string) (handled, quit bool, err
 	cmdCtx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
 	handled, quit, err = Dispatch(cmdCtx, a, text)
-	if err != nil && cmdCtx.Err() != nil && ctx.Err() == nil {
+	switch {
+	case errors.Is(err, ui.ErrCancelled): // a picker closed with Esc: a choice, not a failure
+		a.dimln(strings.Replace(err.Error(), ui.ErrCancelled.Error(), "cancelled", 1))
+		err = nil
+	case err != nil && cmdCtx.Err() != nil && ctx.Err() == nil:
 		err = errors.New("cancelled")
 	}
 	return

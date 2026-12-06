@@ -153,7 +153,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, env func(stri
 		if oneShot { // the picker needs a terminal, not colour (NO_COLOR / --plain still get it)
 			return fail(1, "no model selected; use -m <model> (see: docker model ls)")
 		}
-		if chosen, err = a.PickModel(""); err != nil {
+		if chosen, err = a.PickModel(""); errors.Is(err, ui.ErrCancelled) {
+			return fail(1, "no model selected; use -m <model> (see: docker model ls)")
+		} else if err != nil {
 			return fail(1, "%v", err)
 		}
 	}

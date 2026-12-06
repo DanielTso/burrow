@@ -65,6 +65,7 @@ func (f *fakeChat) Stream(_ context.Context, r dmr.ChatRequest, on func(dmr.Delt
 
 type fakePickers struct {
 	index   []int // answers for PickIndex, in order
+	cancel  bool  // PickIndex answers as if Esc was pressed
 	confirm bool
 	edit    string
 	asked   []string
@@ -103,6 +104,9 @@ func (p *fakePickers) PickEffort(title string, _ chat.Effort, labels map[chat.Ef
 }
 func (p *fakePickers) PickIndex(title string, items []string) (int, error) {
 	p.asked = append(p.asked, title)
+	if p.cancel {
+		return 0, ui.ErrCancelled
+	}
 	if len(p.index) == 0 {
 		return 0, errors.New("no answer")
 	}
@@ -631,4 +635,13 @@ func TestSettingsOffersAModelThatLeftTheList(t *testing.T) {
 	p.settings = func(s ui.Settings) ui.Settings { return s }
 	Dispatch(context.Background(), a, "/settings")
 	require(t, slices.ContainsFunc(p.choices.Models, func(m dmr.Model) bool { return m.ID == "ai/smollm2" }), p.choices.Models)
+}
+
+// Closing a picker with Esc is a choice, not an error: a dim note, no ✗.
+func TestCancelledPickerIsNotAnError(t *testing.T) {
+	a, out, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	a.Sess.Send(context.Background(), "hi", func(dmr.Delta) {})
+	a.Pickers.(*fakePickers).cancel = true
+	handled, _, err := a.command(context.Background(), "/resume")
+	require(t, handled && err == nil && strings.Contains(out.String(), "cancelled"), err, out.String())
 }

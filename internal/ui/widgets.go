@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"charm.land/bubbles/v2/key"
 	"charm.land/huh/v2"
 
 	"burrow/internal/chat"
@@ -136,11 +137,25 @@ func IDWidth(models []dmr.Model) int {
 
 // --- interactive pickers (huh) — kept thin and untested ---
 
+// ErrCancelled is what a picker returns when it was closed with Esc or Ctrl-C.
+var ErrCancelled = huh.ErrUserAborted
+
+// newForm puts fields in one form where Esc closes it, as Ctrl-C does. The
+// form checks Esc before the field, so while filtering a list Esc closes
+// it too; the filter's own Esc bindings only relabel the help line.
+func newForm(fields ...huh.Field) *huh.Form {
+	km := huh.NewDefaultKeyMap()
+	km.Quit = key.NewBinding(key.WithKeys("ctrl+c", "esc"))
+	km.Select.SetFilter = key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "close"), key.WithDisabled())
+	km.Select.ClearFilter = key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "close"), key.WithDisabled())
+	return huh.NewForm(huh.NewGroup(fields...)).WithKeyMap(km)
+}
+
 // PickModel shows an arrow-key list of local models. notes (by model id) add
 // a remark to a row, like "· too big".
 func PickModel(models []dmr.Model, current string, notes map[string]string) (string, error) {
 	choice := current
-	err := huh.NewForm(huh.NewGroup(huh.NewSelect[string]().Title("Pick a model").Options(modelOptions(models, current, notes)...).Value(&choice))).Run()
+	err := newForm(huh.NewSelect[string]().Title("Pick a model").Options(modelOptions(models, current, notes)...).Value(&choice)).Run()
 	return choice, err
 }
 
@@ -183,20 +198,20 @@ func EditSettings(cur Settings, ch SettingsChoices) (Settings, error) {
 	onOff := func(on, off string, v bool) []huh.Option[bool] {
 		return []huh.Option[bool]{huh.NewOption(on, true).Selected(v), huh.NewOption(off, false).Selected(!v)}
 	}
-	err := huh.NewForm(huh.NewGroup(
+	err := newForm(
 		huh.NewSelect[string]().Title("Model").Options(modelOptions(ch.Models, s.Model, ch.Notes)...).Value(&s.Model),
 		effortSelect("Effort (for "+ShortModel(cur.Model)+")", ch.EffortLabels, &s.Effort),
 		huh.NewSelect[string]().Title("Temperature (auto: effort picks it)").Options(temps...).Value(&s.Temp),
 		huh.NewSelect[bool]().Title("Memory").Options(onOff("on", "off", s.Memory)...).Value(&s.Memory),
 		huh.NewSelect[bool]().Title("Thinking").Options(onOff("always: stream it", "auto: a summary line", s.ThinkAlways)...).Value(&s.ThinkAlways),
-	)).Run()
+	).Run()
 	return s, err
 }
 
 // PickEffort shows the four effort levels, each with what it does.
 func PickEffort(title string, current chat.Effort, labels map[chat.Effort]string) (chat.Effort, error) {
 	choice := current
-	err := huh.NewForm(huh.NewGroup(effortSelect(title, labels, &choice))).Run()
+	err := newForm(effortSelect(title, labels, &choice)).Run()
 	return choice, err
 }
 
@@ -215,21 +230,21 @@ func PickIndex(title string, items []string) (int, error) {
 	for i, it := range items {
 		opts[i] = huh.NewOption(it, i)
 	}
-	err := huh.NewForm(huh.NewGroup(huh.NewSelect[int]().Title(title).Options(opts...).Value(&choice))).Run()
+	err := newForm(huh.NewSelect[int]().Title(title).Options(opts...).Value(&choice)).Run()
 	return choice, err
 }
 
 // Confirm asks a yes/no question.
 func Confirm(prompt string) (bool, error) {
 	yes := false
-	err := huh.NewForm(huh.NewGroup(huh.NewConfirm().Title(prompt).Value(&yes))).Run()
+	err := newForm(huh.NewConfirm().Title(prompt).Value(&yes)).Run()
 	return yes, err
 }
 
 // EditLine lets the user edit one line of text.
 func EditLine(title, initial string) (string, error) {
 	v := initial
-	err := huh.NewForm(huh.NewGroup(huh.NewInput().Title(title).Value(&v))).Run()
+	err := newForm(huh.NewInput().Title(title).Value(&v)).Run()
 	return v, err
 }
 
