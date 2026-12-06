@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -80,6 +81,9 @@ func stripANSI(s string) string {
 }
 
 func TestViewRefusesDevicesAndPipes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no /dev/zero on Windows")
+	}
 	a, _, _ := viewApp(t)
 	err := cmdView(context.Background(), a, "/dev/zero")
 	require(t, err != nil && strings.Contains(err.Error(), "not a regular file"), err)
