@@ -43,7 +43,7 @@ func Registry() []Command {
 		{"export", "[last|<id>] [path]", "save a chat as Markdown", cmdExport},
 		{"remember", "<text>", "add a fact about you to memory", cmdRemember},
 		{"forget", "", "remove a fact from memory", cmdForget},
-		{"memory", "", "open USER.md in $EDITOR", cmdMemory},
+		{"memory", "[on|off]", "open USER.md in $EDITOR, or turn memory on or off", cmdMemory},
 		{"reflect", "", "suggest facts to remember from this chat now", cmdReflect},
 		{"system", "[text]", "extra instructions for this chat", cmdSystem},
 		{"think", "[always|auto]", "show the last reasoning, or change how it's shown", cmdThink},
@@ -500,7 +500,14 @@ func cmdForget(_ context.Context, a *App, _ string) error {
 	return nil
 }
 
-func cmdMemory(_ context.Context, a *App, _ string) error {
+func cmdMemory(_ context.Context, a *App, args string) error {
+	switch args {
+	case "on", "off":
+		return a.setMemory(args == "on")
+	case "":
+	default:
+		return errors.New("usage: /memory [on|off]")
+	}
 	editor := a.Getenv("VISUAL")
 	if editor == "" {
 		editor = a.Getenv("EDITOR")
@@ -621,6 +628,22 @@ func cmdHelp(_ context.Context, a *App, _ string) error {
 // EndSession offers to remember new facts from the chat that's ending.
 func EndSession(ctx context.Context, a *App) error {
 	return reflect(ctx, a, false)
+}
+
+// setMemory turns memory on or off for the rest of the run: the chat's
+// system prompt gains or loses USER.md, and reflection follows.
+func (a *App) setMemory(on bool) error {
+	if on && a.Sess.Incognito {
+		return errors.New("this chat is incognito, so it can't use memory — /new starts a normal chat")
+	}
+	a.Cfg.Memory.Enabled = on
+	a.Sess.MemoryText = a.memoryText()
+	if on {
+		a.okln("memory on for this run")
+	} else {
+		a.okln("memory off for this run")
+	}
+	return nil
 }
 
 func reflect(ctx context.Context, a *App, explicit bool) error {

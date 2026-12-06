@@ -501,3 +501,27 @@ func TestCompleterOffersTempPresets(t *testing.T) {
 	got, _ := completer{a: a}.Do([]rune("/temp a"), 7)
 	require(t, len(got) == 1 && string(got[0]) == "uto", got)
 }
+
+func TestMemoryOnOff(t *testing.T) {
+	a, _, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	ctx := context.Background()
+	require(t, os.MkdirAll(filepath.Dir(a.Mem.Path), 0o700) == nil)
+	require(t, os.WriteFile(a.Mem.Path, []byte("# About me\n\n- likes Go\n"), 0o600) == nil)
+	Dispatch(ctx, a, "/memory on")
+	require(t, strings.Contains(a.Sess.MemoryText, "likes Go"), a.Sess.MemoryText)
+	_, _, err := Dispatch(ctx, a, "/memory off")
+	require(t, err == nil && a.Sess.MemoryText == "" && !strings.Contains(a.Sess.SystemPrompt(), "likes Go"), err)
+	require(t, strings.Contains(a.status(), "memory off"), a.status())
+	Dispatch(ctx, a, "/new")
+	require(t, a.Sess.MemoryText == "", "off lasts the run")
+	require(t, reflect(ctx, a, true) != nil, "no reflection while off")
+	Dispatch(ctx, a, "/memory on")
+	require(t, strings.Contains(a.Sess.MemoryText, "likes Go"), a.Sess.MemoryText)
+	Dispatch(ctx, a, "/incognito")
+	_, _, err = Dispatch(ctx, a, "/memory on")
+	require(t, err != nil && strings.Contains(err.Error(), "incognito") && a.Sess.MemoryText == "", err)
+	_, _, err = Dispatch(ctx, a, "/memory maybe")
+	require(t, err != nil && strings.Contains(err.Error(), "usage: /memory [on|off]"), err)
+	got, _ := completer{a: a}.Do([]rune("/memory o"), 9)
+	require(t, len(got) == 2, got)
+}

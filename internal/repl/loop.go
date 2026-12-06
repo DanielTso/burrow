@@ -314,6 +314,8 @@ func (c completer) Do(line []rune, pos int) ([][]rune, int) {
 			cands = []string{"always", "auto"}
 		case "temp":
 			cands = tempPresets
+		case "memory":
+			cands = []string{"on", "off"}
 		case "code":
 			if i := strings.LastIndex(arg, " "); i >= 0 {
 				word = arg[i+1:]
