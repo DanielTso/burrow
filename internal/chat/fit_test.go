@@ -190,3 +190,15 @@ func TestHugeSystemPromptNamedInError(t *testing.T) {
 	_, err := s.Send(context.Background(), "q", func(dmr.Delta) {})
 	require(t, err != nil && strings.Contains(err.Error(), "system prompt"), err)
 }
+
+// Before the first reply the use is an estimate of the system prompt; after
+// it, the server's count.
+func TestContextUse(t *testing.T) {
+	fc := &scriptChat{steps: []step{{content: "ok", usage: dmr.Usage{PromptTokens: 100, CompletionTokens: 20}}}}
+	s, _ := NewSession(nil, fc, "m", Caps{Context: 8192}, Med, "", true)
+	used, est := s.ContextUse()
+	require(t, est && used > 0 && used == EstimateTokens(s.SystemPrompt()), used, est)
+	send(t, s, "hi")
+	used, est = s.ContextUse()
+	require(t, !est && used == 120, used, est)
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -82,16 +83,46 @@ func ShortModel(m string) string {
 	return m
 }
 
-// StatusBar is the line printed above each prompt.
-func StatusBar(t Term, model, effortDesc string, memoryOn bool, cwd string) string {
+// StatusBar is the line printed above each prompt. used/window is how full
+// the context is (≈ when estimated); window 0 leaves it out. Past 75%, where
+// old turns start being dropped, it turns warning-colored.
+func StatusBar(t Term, model, effortDesc string, memoryOn bool, used, window int, estimated bool, cwd string) string {
 	mem := "memory off"
 	if memoryOn {
 		mem = "memory on"
 	}
-	if !t.Rich {
-		return strings.Join([]string{ShortModel(model), effortDesc, mem, cwd}, " · ")
+	ctx := ""
+	if window > 0 {
+		approx := ""
+		if estimated {
+			approx = "≈"
+		}
+		ctx = approx + fmtTokens(used) + " / " + fmtTokens(window) + " used"
 	}
-	return t.Accent(ShortModel(model)) + t.Dim(" · "+effortDesc+" · "+mem+" · "+cwd)
+	if !t.Rich {
+		parts := []string{ShortModel(model), effortDesc, mem}
+		if ctx != "" {
+			parts = append(parts, ctx)
+		}
+		return strings.Join(append(parts, cwd), " · ")
+	}
+	s := t.Accent(ShortModel(model)) + t.Dim(" · "+effortDesc+" · "+mem)
+	switch {
+	case ctx == "":
+	case used > window*75/100:
+		s += t.Dim(" · ") + t.Warn(ctx)
+	default:
+		s += t.Dim(" · " + ctx)
+	}
+	return s + t.Dim(" · "+cwd)
+}
+
+// fmtTokens writes a token count short: 850, 2.1k, 8k.
+func fmtTokens(n int) string {
+	if n < 1024 {
+		return strconv.Itoa(n)
+	}
+	return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/1024), ".0") + "k"
 }
 
 // IDWidth is the width of the longest model id, so model lists line up.

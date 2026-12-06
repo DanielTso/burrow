@@ -133,7 +133,7 @@ func TestOSC52(t *testing.T) {
 }
 
 func TestStatusBarPlainText(t *testing.T) {
-	s := StatusBar(Term{Rich: false}, "ai/qwen3:4b", "thinking · budget 2048", true, "/home/u/proj")
+	s := StatusBar(Term{Rich: false}, "ai/qwen3:4b", "thinking · budget 2048", true, 0, 0, false, "/home/u/proj")
 	require(t, s == "qwen3:4b · thinking · budget 2048 · memory on · /home/u/proj", s)
 }
 
@@ -185,4 +185,22 @@ func TestHighlightPlain(t *testing.T) {
 func TestHighlightRich(t *testing.T) {
 	got := Highlight(Term{Rich: true}, "a \x02b\x03 c")
 	require(t, strings.Contains(got, "b") && !strings.ContainsAny(got, "\x02\x03") && !strings.Contains(got, "[b]"), got)
+}
+
+func TestFmtTokens(t *testing.T) {
+	for n, want := range map[int]string{0: "0", 850: "850", 1023: "1023", 2150: "2.1k", 8192: "8k", 16384: "16k", 131072: "128k"} {
+		require(t, fmtTokens(n) == want, n, fmtTokens(n))
+	}
+}
+
+func TestStatusBarContextUse(t *testing.T) {
+	s := StatusBar(Term{}, "ai/qwen3:4b", "≈1536 tokens · temp 0.6", true, 2150, 8192, false, "~/proj")
+	require(t, s == "qwen3:4b · ≈1536 tokens · temp 0.6 · memory on · 2.1k / 8k used · ~/proj", s)
+	s = StatusBar(Term{}, "m", "d", true, 900, 8192, true, "~")
+	require(t, strings.Contains(s, "≈900 / 8k used"), s)
+	s = StatusBar(Term{}, "m", "d", true, 900, 0, false, "~")
+	require(t, !strings.Contains(s, "used"), s)
+	full := StatusBar(Term{Rich: true}, "m", "d", true, 7000, 8192, false, "~")
+	calm := StatusBar(Term{Rich: true}, "m", "d", true, 6000, 8192, false, "~")
+	require(t, strings.Contains(full, Term{Rich: true}.Warn("6.8k / 8k used")) && !strings.Contains(calm, Term{Rich: true}.Warn("5.9k / 8k used")), full, calm)
 }

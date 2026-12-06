@@ -279,7 +279,8 @@ func (a *App) effortLabels() map[chat.Effort]string {
 
 func (a *App) status() string {
 	mem := a.Cfg.Memory.Enabled && !a.Sess.Incognito
-	s := ui.StatusBar(a.Term, a.Sess.Model, chat.Describe(a.Sess.Effort, a.Sess.Caps, a.Sess.Temp), mem, a.displayCwd())
+	used, est := a.Sess.ContextUse()
+	s := ui.StatusBar(a.Term, a.Sess.Model, chat.Describe(a.Sess.Effort, a.Sess.Caps, a.Sess.Temp), mem, used, a.Sess.Caps.Context, est, a.displayCwd())
 	if a.Sess.Incognito {
 		s += a.Term.Dim(" · incognito")
 	}

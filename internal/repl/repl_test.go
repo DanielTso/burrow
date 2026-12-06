@@ -614,3 +614,9 @@ func TestSettingsWithoutATerminalPrintsThem(t *testing.T) {
 		require(t, err == nil && strings.Contains(out.String(), want), want, err, out.String())
 	}
 }
+
+func TestStatusShowsContextUse(t *testing.T) {
+	a, _, _ := newApp(t, &fakeChat{replies: []string{"ok"}}, "ai/smollm2")
+	win := a.Sess.Caps.Context
+	require(t, win > 0 && strings.Contains(a.status(), "≈") && strings.Contains(a.status(), " / "+fmt.Sprint(win/1024)+"k"+" used"), a.status())
+}
